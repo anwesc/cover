@@ -31,6 +31,7 @@ import (
 	"github.com/DavidCarliez/cover/internal/proxy"
 	"github.com/DavidCarliez/cover/internal/redact"
 	"github.com/DavidCarliez/cover/internal/redact/detectors"
+	"github.com/DavidCarliez/cover/internal/uimanager"
 )
 
 // Local LLM fallback model: a small instruction-tuned GGUF model used by
@@ -57,6 +58,7 @@ func main() {
 			"in the response.",
 	}
 	root.SetVersionTemplate("cover {{.Version}}\n")
+	root.AddCommand(uimanager.Command())
 
 	root.AddCommand(versionCmd(), updateCmd(), installCmd(), envCmd(), initCmd(), startCmd(), stopCmd(), restartCmd(), statusCmd(), doctorCmd(), monitorCmd(), testCmd(), inspectCmd(), modelsCmd())
 

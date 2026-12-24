@@ -3,6 +3,7 @@ package atomicfile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestWriteKeepsSymlinkAndPermissions(t *testing.T) {
 	}
 	data, _ := os.ReadFile(target)
 	info, _ := os.Stat(target)
-	if string(data) != "new" || info.Mode().Perm() != 0o640 {
+	if string(data) != "new" || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o640) {
 		t.Fatalf("target=%q mode=%v", data, info.Mode().Perm())
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(target)); len(entries) != 1 {
@@ -67,7 +68,7 @@ func TestWriteCreatesWithPermission(t *testing.T) {
 	if err := Write(path, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("mode=%v err=%v", info.Mode().Perm(), err)
 	}
 }

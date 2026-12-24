@@ -1,0 +1,139 @@
+package uimanager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	proxy "github.com/DavidCarliez/cover/internal/uiproxy"
+)
+
+type instance struct {
+	server                 *http.Server
+	handler                atomic.Pointer[http.Handler]
+	requests, hits, failed atomic.Uint64
+	down                   atomic.Bool
+}
+
+type status struct {
+	Running  bool   `json:"running"`
+	Requests uint64 `json:"requests"`
+	Hits     uint64 `json:"hits"`
+	Errors   uint64 `json:"errors"`
+	Error    string `json:"error"`
+}
+
+type response struct {
+	http.ResponseWriter
+	instance *instance
+	wrote    bool
+}
+
+func (w *response) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *response) WriteHeader(code int) {
+	if !w.wrote && code >= 200 {
+		w.wrote = true
+		if code >= 400 {
+			w.instance.failed.Add(1)
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+func (w *response) Write(b []byte) (int, error) { w.wrote = true; return w.ResponseWriter.Write(b) }
+func (w *response) Flush()                      { w.wrote = true; _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
+func (i *instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	i.requests.Add(1)
+	out := &response{ResponseWriter: w, instance: i}
+	if r.Host != i.server.Addr || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		http.Error(out, "local clients only", 403)
+		return
+	}
+	(*i.handler.Load()).ServeHTTP(out, r)
+}
+
+func (m *Manager) build(p Proxy, rules []proxy.Rule, i *instance) (http.Handler, error) {
+	v, _ := m.cfg.provider(p.Provider)
+	key, err := m.key(v, "")
+	if err != nil {
+		return nil, err
+	}
+	return proxy.New(proxy.Options{URL: v.URL, Protocol: v.Protocol, Model: p.Model, Key: key, Token: m.cfg.Tokens[p.ID], Native: v.Native, Strict: p.Strict, Rules: slices.Concat(rules, p.Rules), Hit: func() { i.hits.Add(1) }})
+}
+
+func (m *Manager) start(p Proxy) error {
+	if i := m.running[p.ID]; i != nil && !i.down.Load() {
+		return nil
+	}
+	i := new(instance)
+	h, err := m.build(p, m.cfg.Rules, i)
+	if err != nil {
+		return err
+	}
+	i.handler.Store(&h)
+	addr := fmt.Sprintf("127.0.0.1:%d", p.Port)
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		return fmt.Errorf("无法监听 %s: %w", addr, err)
+	}
+	i.server = &http.Server{Addr: addr, Handler: i, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	m.running[p.ID] = i
+	delete(m.failures, p.ID)
+	go func() {
+		if e := i.server.Serve(ln); e != nil && !errors.Is(e, http.ErrServerClosed) {
+			i.down.Store(true)
+		}
+	}()
+	return nil
+}
+
+func (m *Manager) stop(id string) {
+	if i := m.running[id]; i != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if i.server.Shutdown(ctx) != nil {
+			_ = i.server.Close()
+		}
+		delete(m.running, id)
+	}
+	delete(m.failures, id)
+}
+func (m *Manager) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id := range m.running {
+		m.stop(id)
+	}
+}
+
+// Prepare every handler before committing. In-flight streams retain their old mapping.
+func (m *Manager) updateRules(rules []proxy.Rule) error {
+	if err := validateRules(rules); err != nil {
+		return err
+	}
+	next := map[*instance]http.Handler{}
+	for id, i := range m.running {
+		p, _ := m.cfg.proxy(id)
+		h, err := m.build(p, rules, i)
+		if err != nil {
+			return err
+		}
+		next[i] = h
+	}
+	c := m.cfg
+	c.Rules = rules
+	if err := m.save(c); err != nil {
+		return err
+	}
+	for i, h := range next {
+		i.handler.Store(&h)
+	}
+	return nil
+}

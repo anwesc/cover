@@ -17,11 +17,15 @@ import {
   Plug,
   ArrowRight,
   Activity,
+  Gauge,
   Check,
   TriangleAlert,
   LockKeyhole,
   ChevronRight,
+  Settings2,
 } from 'lucide-vue-next';
+import DesktopSettings from './DesktopSettings.vue';
+import { bindDesktopEvents, readTheme, type Theme } from './desktop';
 import Rules from './Rules.vue';
 import { api } from './api';
 import {
@@ -33,7 +37,9 @@ import {
   type Rule,
 } from './domain';
 
+const desktop = new URLSearchParams(location.search).get('desktop') === '1';
 const pages = ['代理服务', '供应商', '全局词库'];
+if (desktop) pages.push('桌面设置');
 const page = ref(0),
   panel = ref(''),
   busy = ref(false),
@@ -91,6 +97,35 @@ const stats = computed(() => {
     ),
   ];
 });
+const navGroups = computed(() => {
+  const items = pages.map((title, index) => ({
+    index,
+    title,
+    count:
+      index < 3
+        ? [
+            state.value.proxies.length,
+            state.value.providers.length,
+            globalRules.value.length,
+          ][index]
+        : null,
+    dirty: index === 2 && dirty.value,
+  }));
+  const groups = [
+    { label: '运行', items: [items[0]] },
+    { label: '配置', items: items.slice(1, 3) },
+  ];
+  if (desktop) groups.push({ label: '应用', items: [items[3]] });
+  return groups;
+});
+const authLabel = (s: Provider) =>
+  s.native
+    ? '无需 API Key'
+    : s.hasKey
+      ? s.persist
+        ? '系统凭据库'
+        : '会话密钥'
+      : '未设置密钥';
 const editing = computed(() =>
   panel.value === 'provider'
     ? state.value.providers.some((p) => p.id === provider.value?.id)
@@ -137,6 +172,29 @@ async function refresh(reset = false) {
 async function poll() {
   if (!busy.value) await refresh();
   pollTimer = window.setTimeout(poll, 3000);
+}
+const theme = ref<Theme>(desktop ? readTheme() : 'system');
+if (desktop) {
+  const system = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme() {
+    document.documentElement.dataset.theme =
+      theme.value === 'system'
+        ? system.matches
+          ? 'dark'
+          : 'light'
+        : theme.value;
+  }
+  watch(theme, applyTheme, { immediate: true });
+  system.addEventListener('change', applyTheme);
+  const unbind = bindDesktopEvents(
+    window,
+    (i) => (page.value = i),
+    (s) => notice(s, true),
+  );
+  onUnmounted(() => {
+    unbind();
+    system.removeEventListener('change', applyTheme);
+  });
 }
 onMounted(poll);
 onUnmounted(() => {
@@ -198,7 +256,7 @@ function preset() {
   if (s.native) {
     s.url =
       s.protocol === 'responses'
-        ? 'https://api.openai.com/v1'
+        ? 'https://chatgpt.com/backend-api/codex'
         : 'https://api.anthropic.com';
     key.value = '';
     s.persist = false;
@@ -272,56 +330,87 @@ function copy(p: ProxyConfig, secret = false) {
 watch(page, () => window.scrollTo(0, 0));
 </script>
 <template>
-  <aside>
+  <aside class="sidebar">
     <div class="brand">
-      <i><ShieldCheck /></i>Cover
+      <i class="brand-mark"><ShieldCheck /></i>
+      <span class="brand-text">
+        <strong>Cover</strong>
+        <small>本地代理控制台</small>
+      </span>
     </div>
-    <nav>
-      <button
-        v-for="(title, i) in pages"
-        :class="{ selected: i === page }"
-        @click="page = i"
-      >
-        <component :is="[Network, Server, BookOpen][i]" />{{ title
-        }}<span
-          >{{
-            [state.proxies.length, state.providers.length, globalRules.length][
-              i
-            ]
-          }}{{ i === 2 && dirty ? '*' : '' }}</span
+    <nav aria-label="主导航">
+      <template v-for="group in navGroups" :key="group.label">
+        <span class="nav-label">{{ group.label }}</span>
+        <button
+          v-for="item in group.items"
+          :key="item.title"
+          :aria-current="page === item.index ? 'page' : undefined"
+          :class="{ selected: page === item.index }"
+          @click="page = item.index"
         >
-      </button>
+          <component
+            :is="[Network, Server, BookOpen, Settings2][item.index]"
+            class="nav-icon"
+          />
+          <span class="nav-title">{{ item.title }}</span>
+          <span
+            v-if="item.count !== null"
+            class="nav-count"
+            :class="{ dirty: item.dirty }"
+          >{{ item.count }}{{ item.dirty ? '*' : '' }}</span>
+        </button>
+      </template>
     </nav>
-    <div class="local"><LockKeyhole />仅本机访问</div>
+    <div class="sidebar-foot">
+      <div class="local"><LockKeyhole /><span>仅本机访问</span></div>
+    </div>
   </aside>
   <main>
-    <header class="row">
-      <span class="grow">工作空间 <ChevronRight /> {{ pages[page] }}</span
-      ><span class="badge" :class="{ ok: online }">{{
-        online ? '已连接 · 3 秒刷新' : problem ? '连接中断' : '正在连接'
-      }}</span
-      ><button class="icon" title="刷新状态" @click="refresh()">
-        <RefreshCw />
-      </button>
+    <header class="topbar">
+      <div class="crumb">
+        <span>工作空间</span>
+        <ChevronRight aria-hidden="true" />
+        <strong>{{ pages[page] }}</strong>
+      </div>
+      <div class="topbar-actions">
+        <span class="badge connection" :class="{ ok: online }" role="status">
+          {{
+            online
+              ? '已连接 · 3 秒刷新'
+              : problem
+                ? '连接中断'
+                : '正在连接'
+          }}
+        </span>
+        <button
+          class="icon"
+          title="刷新状态"
+          aria-label="刷新状态"
+          @click="refresh()"
+        >
+          <RefreshCw :class="{ spinning: busy }" />
+        </button>
+      </div>
     </header>
-    <div v-if="problem" class="alert">
-      <TriangleAlert /> {{ problem }} · 将自动重试
+    <div v-if="problem" class="alert global-alert" role="alert">
+      <TriangleAlert /><span>{{ problem }} · 将自动重试</span>
     </div>
-    <section class="row wrap heading">
-      <div class="grow">
+    <section class="page-head">
+      <div class="heading-copy">
         <h1>{{ pages[page] }}</h1>
-        <small>{{
+        <p>{{
           [
             '管理本地端口、脱敏规则和客户端接入。',
             '配置上游服务的接口协议、认证方式和模型。',
             '所有代理共用，保存后即时生效，无需重启。',
+            '调整外观、启动方式和通知。更改会自动保存。',
           ][page]
-        }}</small>
+        }}</p>
       </div>
       <button
-        class="primary"
+        class="primary btn-lg"
         :disabled="!online || busy"
-        v-if="page !== 2"
+        v-if="page < 2"
         @click="page === 1 ? editProvider() : editProxy()"
       >
         <Plus />{{
@@ -329,310 +418,494 @@ watch(page, () => window.scrollTo(0, 0));
         }}
       </button>
     </section>
+    <KeepAlive>
+      <DesktopSettings
+        v-if="desktop && page === 3"
+        v-model="theme"
+        @notice="notice"
+      />
+    </KeepAlive>
     <fieldset :disabled="busy || !online">
       <template v-if="page === 0">
-        <section class="stats">
+        <div class="section-head">
+          <h2>运行概览</h2>
+          <small>当前运行实例累计 · 重启清零</small>
+        </div>
+        <section class="stats" aria-label="运行统计">
           <div
+            class="stat"
             v-for="(name, i) in ['运行中', '请求总数', '规则命中', '错误次数']"
+            :key="name"
+            :class="{
+              active: i === 0 && stats[i] > 0,
+              danger: i === 3 && stats[i] > 0,
+            }"
           >
-            <span>{{ name }}</span><strong :class="{ red: i === 3 && stats[i] }"
-              >{{ stats[i].toLocaleString() }}
-              <small v-if="!i">/ {{ state.proxies.length }}</small></strong
+            <div class="stat-head">
+              <span>{{ name }}</span>
+              <i class="stat-icon" aria-hidden="true">
+                <component
+                  :is="[Gauge, Activity, ShieldCheck, TriangleAlert][i]"
+                />
+              </i>
+            </div>
+            <strong
+              >{{ stats[i].toLocaleString() }}<small v-if="!i">
+                / {{ state.proxies.length }}</small
+              ></strong
             >
           </div>
-          <Activity />
         </section>
         <article class="empty" v-if="!state.proxies.length">
-          <i><Network /></i>
+          <i class="empty-icon"><Network /></i>
           <h2>建立第一条代理</h2>
-          <small>选择供应商和模型，设置本地端口，再将客户端接入代理。</small
-          ><button class="primary" @click="editProxy()">
+          <p>选择供应商和模型，设置本地端口，再将客户端接入代理。</p>
+          <button class="primary" @click="editProxy()">
             {{ state.providers.length ? '创建代理' : '先添加供应商'
             }}<ArrowRight />
           </button>
         </article>
-        <article class="stack" v-for="p in state.proxies" :key="p.id">
-          <div class="row wrap">
-            <h2>{{ p.name }}</h2>
-            <span class="badge" :class="{ ok: status(p)?.running }">{{
-              status(p)?.running ? '运行中' : '已停止'
-            }}</span>
-            <div class="grow" />
-            <button
-              class="soft"
-              @click="
-                change(status(p)?.running ? 'stop' : 'start', { id: p.id })
-              "
-            >
-              <component :is="status(p)?.running ? Square : Play" />{{
-                status(p)?.running ? '停止' : '启动'
-              }}</button
-            ><button
-              class="icon"
-              v-if="status(p)?.running"
-              title="重启"
-              @click="change('restart', { id: p.id })"
-            >
-              <RefreshCw />
-            </button>
-            <button
-              class="icon"
-              :disabled="status(p)?.running"
-              title="停止后编辑"
-              @click="editProxy(p)"
-            >
-              <Pencil /></button
-            ><button
-              class="icon danger"
-              :disabled="status(p)?.running"
-              title="停止后删除"
-              @click="
-                change(
-                  'deleteProxy',
-                  { id: p.id },
-                  '如已写入客户端配置，请先恢复。确定删除代理 ' + p.name + '？',
-                )
-              "
-            >
-              <Trash2 />
-            </button>
+        <template v-else>
+          <div class="section-head list-head">
+            <h2>代理列表</h2>
+            <small>共 {{ state.proxies.length }} 个</small>
           </div>
-          <div class="row wrap">
-            <b>{{ source(p)?.name }}</b><ArrowRight />{{
-              p.model || '客户端指定'
-            }}<span class="tag">{{ p.strict ? '阻断媒体' : '允许媒体' }}</span
-            ><span v-if="p.auto" class="tag">自动启动</span
-            ><span class="tag"
-              >{{ state.rules.length }} 全局 + {{ p.rules.length }} 专属</span
+          <div class="card-list">
+            <article
+              class="proxy-card"
+              :class="{
+                running: status(p)?.running,
+                failed: !!status(p)?.error,
+              }"
+              v-for="p in state.proxies"
+              :key="p.id"
             >
+              <header class="card-head">
+                <div class="card-ident">
+                  <span
+                    class="status-dot"
+                    :class="{ on: status(p)?.running }"
+                    aria-hidden="true"
+                  ></span>
+                  <div class="card-title">
+                    <div class="title-line">
+                      <h2>{{ p.name }}</h2>
+                      <span class="badge" :class="{ ok: status(p)?.running }">{{
+                        status(p)?.running ? '运行中' : '已停止'
+                      }}</span>
+                    </div>
+                    <div class="meta-line">
+                      <span class="meta-source">{{
+                        source(p)?.name || '未知供应商'
+                      }}</span>
+                      <ChevronRight class="meta-arrow" aria-hidden="true" />
+                      <span class="meta-model">{{
+                        p.model || '客户端指定'
+                      }}</span>
+                    </div>
+                    <div class="chip-line">
+                      <span class="tag">{{
+                        p.strict ? '阻断媒体' : '允许媒体'
+                      }}</span>
+                      <span v-if="p.auto" class="tag">自动启动</span>
+                      <span class="tag"
+                        >{{ state.rules.length }} 全局 + {{ p.rules.length }}
+                        专属</span
+                      >
+                    </div>
+                  </div>
+                </div>
+                <div class="card-actions">
+                  <button
+                    :class="status(p)?.running ? 'stop-btn' : 'soft'"
+                    @click="
+                      change(status(p)?.running ? 'stop' : 'start', {
+                        id: p.id,
+                      })
+                    "
+                  >
+                    <component :is="status(p)?.running ? Square : Play" />{{
+                      status(p)?.running ? '停止' : '启动'
+                    }}
+                  </button>
+                  <button
+                    class="icon"
+                    v-if="status(p)?.running"
+                    title="重启"
+                    aria-label="重启代理"
+                    @click="change('restart', { id: p.id })"
+                  >
+                    <RefreshCw />
+                  </button>
+                  <button
+                    class="icon"
+                    :disabled="status(p)?.running"
+                    title="停止后编辑"
+                    aria-label="编辑代理"
+                    @click="editProxy(p)"
+                  >
+                    <Pencil />
+                  </button>
+                  <button
+                    class="icon danger"
+                    :disabled="status(p)?.running"
+                    title="停止后删除"
+                    aria-label="删除代理"
+                    @click="
+                      change(
+                        'deleteProxy',
+                        { id: p.id },
+                        '如已写入客户端配置，请先恢复。确定删除代理 ' +
+                          p.name +
+                          '？',
+                      )
+                    "
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+              </header>
+              <div class="endpoint-panel">
+                <div class="endpoint-copy">
+                  <span class="eyebrow-label">本地接口</span>
+                  <code class="endpoint-url">{{ endpoint(p) }}</code>
+                </div>
+                <div class="endpoint-actions">
+                  <button class="ghost" title="复制地址" @click="copy(p)">
+                    <Copy />地址
+                  </button>
+                  <button
+                    v-if="!source(p)?.native"
+                    class="ghost"
+                    title="复制本地令牌"
+                    @click="copy(p, true)"
+                  >
+                    <KeyRound />复制令牌
+                  </button>
+                  <button class="primary" @click="connect(p)">
+                    <Plug />接入客户端
+                  </button>
+                </div>
+              </div>
+              <footer class="card-foot">
+                <dl class="metrics">
+                  <div>
+                    <dt>请求</dt>
+                    <dd>{{ status(p)?.requests || 0 }}</dd>
+                  </div>
+                  <div>
+                    <dt>命中</dt>
+                    <dd>{{ status(p)?.hits || 0 }}</dd>
+                  </div>
+                  <div :class="{ warn: status(p)?.errors }">
+                    <dt>错误</dt>
+                    <dd>{{ status(p)?.errors || 0 }}</dd>
+                  </div>
+                </dl>
+              </footer>
+              <div class="alert" v-if="status(p)?.error">
+                <TriangleAlert /><span>{{ status(p)?.error }}</span>
+              </div>
+            </article>
           </div>
-          <div class="address row wrap">
-            <code class="grow">{{ endpoint(p) }}</code><button @click="copy(p)">
-              <Copy />地址</button
-            ><button v-if="!source(p)?.native" @click="copy(p, true)">
-              <KeyRound />复制令牌</button
-            ><button class="primary" @click="connect(p)">
-              <Plug />接入客户端
-            </button>
-          </div>
-          <small
-            >请求 {{ status(p)?.requests || 0 }}　·　命中
-            {{ status(p)?.hits || 0 }}　·　错误
-            {{ status(p)?.errors || 0 }}</small
-          >
-          <div class="alert" v-if="status(p)?.error">
-            {{ status(p)?.error }}
-          </div>
-        </article>
+        </template>
       </template>
       <template v-if="page === 1">
         <article class="empty" v-if="!state.providers.length">
-          <i><Server /></i>
+          <i class="empty-icon"><Server /></i>
           <h2>还没有供应商</h2>
-          <small>可选择官方透传，或为兼容 API 设置独立密钥。</small
-          ><button class="primary" @click="editProvider()">
+          <p>可选择账号登录透传，或为兼容 API 设置独立密钥。</p>
+          <button class="primary" @click="editProvider()">
             添加供应商<ArrowRight />
           </button>
         </article>
-        <article class="stack" v-for="s in state.providers" :key="s.id">
-          <div class="row wrap">
-            <h2>{{ s.name }}</h2>
-            <span class="tag">{{ protocols[s.protocol] }}</span>
-            <div class="grow" />
+        <div class="card-list" v-else>
+          <article class="provider-card" v-for="s in state.providers" :key="s.id">
+            <header class="card-head">
+              <div class="card-ident">
+                <i
+                  class="entity-mark"
+                  :class="{ native: s.native }"
+                  aria-hidden="true"
+                >
+                  <component :is="s.native ? ShieldCheck : Server" />
+                </i>
+                <div class="card-title">
+                  <div class="title-line">
+                    <h2>{{ s.name }}</h2>
+                    <span class="tag">{{ protocols[s.protocol] }}</span>
+                    <span v-if="s.native" class="tag accent"
+                      ><ShieldCheck />账号登录透传</span
+                    >
+                  </div>
+                  <p class="entity-note" v-if="s.native">
+                    沿用客户端已有登录；无需 Cover API Key；只发往对应官方接口。
+                  </p>
+                  <p class="entity-note" v-else>
+                    通过兼容 API 转发，由 Cover 管理并注入上游密钥。
+                  </p>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button
+                  class="icon"
+                  title="编辑"
+                  aria-label="编辑供应商"
+                  :disabled="active(s.id)"
+                  @click="editProvider(s)"
+                >
+                  <Pencil />
+                </button>
+                <button
+                  class="icon danger"
+                  title="删除"
+                  aria-label="删除供应商"
+                  :disabled="active(s.id)"
+                  @click="
+                    change(
+                      'deleteProvider',
+                      { id: s.id },
+                      '确定删除供应商 ' + s.name + '？',
+                    )
+                  "
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            </header>
+            <div class="provider-url">
+              <span class="eyebrow-label">API 基础地址</span>
+              <code>{{ s.url }}</code>
+            </div>
+            <footer class="provider-foot">
+              <div class="chip-line">
+                <span class="tag"><KeyRound />{{ authLabel(s) }}</span>
+                <span class="tag" v-if="!s.native">{{ s.models.length }} 个模型</span>
+                <span class="tag" v-else>模型可留空</span>
+                <span class="tag warn" v-if="active(s.id)"
+                  >停止关联代理后可编辑</span
+                >
+              </div>
+              <button class="soft" @click="editProxy(undefined, s)">
+                <Plus />新建代理
+              </button>
+            </footer>
+          </article>
+        </div>
+      </template>
+      <template v-if="page === 2">
+        <div class="rules-page">
+          <Rules v-model="globalRules" @notice="notice" />
+          <footer class="savebar">
+            <div class="save-state" :class="{ dirty }" aria-live="polite">
+              <span class="save-dot" :class="{ dirty }" aria-hidden="true"></span>
+              <small>{{ dirty ? '有未保存的更改' : '已同步' }}</small>
+            </div>
+            <button :disabled="!dirty" @click="resetRules">撤销更改</button>
             <button
-              class="icon"
-              title="编辑"
-              :disabled="active(s.id)"
-              @click="editProvider(s)"
+              class="primary"
+              :disabled="!dirty"
+              @click="change('rules', { rules: globalRules })"
             >
-              <Pencil /></button
-            ><button
-              class="icon danger"
-              title="删除"
-              :disabled="active(s.id)"
-              @click="
-                change(
-                  'deleteProvider',
-                  { id: s.id },
-                  '确定删除供应商 ' + s.name + '？',
-                )
-              "
-            >
-              <Trash2 />
+              保存词库
             </button>
-          </div>
-          <code>{{ s.url }}</code>
-          <div class="row wrap">
-            <small class="grow"
-              >{{
-                s.native
-                  ? '官方认证透传'
-                  : s.hasKey
-                    ? s.persist
-                      ? '系统凭据库'
-                      : '会话密钥'
-                    : '未设置密钥'
-              }}
-              · {{ s.models.length }} 个模型
-              {{ active(s.id) ? ' · 停止关联代理后可编辑' : '' }}</small
-            ><button class="soft" @click="editProxy(undefined, s)">
-              <Plus />新建代理
-            </button>
-          </div>
-        </article></template
-      >
-      <article v-if="page === 2" class="stack">
-        <Rules v-model="globalRules" @notice="notice" />
-        <footer class="row">
-          <small class="grow">{{
-            dirty ? '有未保存的更改' : '已同步'
-          }}</small><button :disabled="!dirty" @click="resetRules">
-            撤销更改</button
-          ><button
-            class="primary"
-            :disabled="!dirty"
-            @click="change('rules', { rules: globalRules })"
-          >
-            保存词库
-          </button>
-        </footer>
-      </article>
+          </footer>
+        </div>
+      </template>
     </fieldset>
   </main>
   <dialog ref="modal" @cancel.prevent="!busy && close()">
-    <div class="row title">
-      <h2 class="grow">
-        {{
+    <div class="dialog-head">
+      <i class="dialog-icon" aria-hidden="true">
+        <component
+          :is="panel === 'client' ? Plug : provider ? Server : Network"
+        />
+      </i>
+      <div class="grow">
+        <h2>
+          {{
+            panel === 'client'
+              ? '接入客户端'
+              : (editing ? '编辑' : '添加') + (provider ? '供应商' : '代理')
+          }}
+        </h2>
+        <small class="dialog-sub">{{
           panel === 'client'
-            ? '接入客户端'
-            : (editing ? '编辑' : '添加') + (provider ? '供应商' : '代理')
-        }}
-      </h2>
-      <button class="icon" :disabled="busy" @click="close"><X /></button>
+            ? '选择客户端并管理其配置文件。'
+            : provider
+              ? '配置接口协议与认证方式。'
+              : '设置本地端口、模型与专属词库。'
+        }}</small>
+      </div>
+      <button class="icon" :disabled="busy" aria-label="关闭" @click="close">
+        <X />
+      </button>
     </div>
     <fieldset :disabled="busy">
       <form
         v-if="provider"
-        class="stack"
+        class="stack form"
         @submit.prevent="change('provider', payload())"
       >
-        <label
-          >名称<input
-            required
-            v-model.trim="provider.name"
-            placeholder="例如：开发环境"
-        /></label>
-        <label
-          >接口协议<select v-model="provider.protocol" @change="preset">
-            <option v-for="(title, k) in protocols" :value="k">
-              {{ title }}
-            </option>
-          </select></label
-        >
-        <label v-if="provider.protocol !== 'chat'"
-          ><input
-            type="checkbox"
-            v-model="provider.native"
-            @change="preset"
-          />官方认证透传 · 仅对应官方客户端</label
-        >
-        <label
-          >API 基础地址<input
-            type="url"
-            required
-            v-model.trim="provider.url"
-            :readonly="provider.native"
-            :placeholder="
-              provider.protocol === 'messages'
-                ? 'https://api.anthropic.com'
-                : 'https://api.openai.com/v1'
-            "
-            @input="
-              provider.models = [];
-              key = '';
-            "
-        /></label>
-        <template v-if="!provider.native"
-          ><small
-            >输入完整 API Base，OpenAI 通常包含 /v1，Anthropic 通常不含
-            /v1。</small
-          ><label
-            >API Key<input
-              type="password"
-              autocomplete="new-password"
-              v-model.trim="key"
-              :placeholder="
-                provider.hasKey ? '留空沿用同地址密钥' : '输入服务密钥'
-              "
-          /></label>
-          <label
-            ><input
-              type="checkbox"
-              v-model="provider.persist"
-            />保存至系统凭据库（默认仅本次会话）</label
-          >
-          <div class="row">
-            <button type="button" @click="models" :disabled="!provider.url">
-              <RefreshCw />获取模型</button
-            ><small
-              >{{ provider.models.length }} 个模型 · 也可在代理中手填</small
-            >
+        <div class="form-row">
+          <label class="field grow">
+            <span class="field-label">名称</span>
+            <input
+              required
+              v-model.trim="provider.name"
+              placeholder="例如：开发环境"
+            />
+          </label>
+          <label class="field protocol-field">
+            <span class="field-label">接口协议</span>
+            <select v-model="provider.protocol" @change="preset">
+              <option v-for="(title, k) in protocols" :key="k" :value="k">
+                {{ title }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <label v-if="provider.protocol !== 'chat'" class="native-option">
+          <input type="checkbox" v-model="provider.native" @change="preset" />
+          <span class="native-option-copy">
+            <strong>账号登录透传</strong>
+            <small>
+              仅对应官方客户端 · 沿用客户端已有登录；无需 Cover API Key；只发往对应官方接口。
+            </small>
+          </span>
+        </label>
+        <div class="form-section">
+          <div class="form-section-head">
+            <h3>接口与认证</h3>
+            <small v-if="provider.native">已固定为官方接口地址，无需填写密钥。</small>
           </div>
-          <div v-if="provider.models.length" class="entries">
-            {{ provider.models.join('、') }}
-          </div></template
-        >
-        <button class="primary">保存供应商</button>
+          <label class="field">
+            <span class="field-label">API 基础地址</span>
+            <input
+              type="url"
+              required
+              v-model.trim="provider.url"
+              :readonly="provider.native"
+              :placeholder="
+                provider.protocol === 'messages'
+                  ? 'https://api.anthropic.com'
+                  : 'https://chatgpt.com/backend-api/codex'
+              "
+              @input="
+                provider.models = [];
+                key = '';
+              "
+            />
+          </label>
+          <small v-if="!provider.native" class="field-hint">
+            输入完整 API Base，OpenAI 通常包含 /v1，Anthropic 通常不含 /v1。
+          </small>
+          <template v-if="!provider.native">
+            <label class="field">
+              <span class="field-label">API Key</span>
+              <input
+                type="password"
+                autocomplete="new-password"
+                v-model.trim="key"
+                :placeholder="
+                  provider.hasKey ? '留空沿用同地址密钥' : '输入服务密钥'
+                "
+              />
+            </label>
+            <label class="check-line">
+              <input type="checkbox" v-model="provider.persist" />
+              <span>保存至系统凭据库（默认仅本次会话）</span>
+            </label>
+            <div class="models-row">
+              <button type="button" @click="models" :disabled="!provider.url">
+                <RefreshCw />获取模型
+              </button>
+              <small>
+                {{ provider.models.length }} 个模型 · 也可在代理中手填
+              </small>
+            </div>
+            <div v-if="provider.models.length" class="model-list">
+              {{ provider.models.join('、') }}
+            </div>
+          </template>
+          <div v-else class="native-note">
+            <ShieldCheck />
+            <p>
+              由客户端携带已有登录访问本机代理，Cover 只转发请求，不代管登录。仅支持
+              <b>Codex</b>（OpenAI Responses）与 <b>Claude Code</b>（Anthropic Messages）；只发往对应官方接口，只处理未压缩 JSON / SSE，不转换协议。
+            </p>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" :disabled="busy" @click="close">取消</button>
+          <button class="primary">保存供应商</button>
+        </div>
       </form>
       <form
         v-if="proxy && panel === 'proxy'"
-        class="stack"
+        class="stack form"
         @submit.prevent="change('proxy', { proxy })"
       >
-        <div class="row">
-          <label class="grow"
-            >代理名称<input
+        <div class="form-row">
+          <label class="field grow">
+            <span class="field-label">代理名称</span>
+            <input
               v-model.trim="proxy.name"
               required
-              placeholder="例如：代码助手" /></label
-          ><label class="port"
-            >本地端口<input
+              placeholder="例如：代码助手"
+            />
+          </label>
+          <label class="field port-field">
+            <span class="field-label">本地端口</span>
+            <input
               v-model.number="proxy.port"
               type="number"
               min="1024"
               max="65535"
               required
-          /></label>
+            />
+          </label>
         </div>
-        <label
-          >供应商<select
-            v-model="proxy.provider"
-            @change="proxy.model = linked?.models[0] || ''"
-          >
-            <option v-for="s in state.providers" :value="s.id">
-              {{ s.name }} · {{ protocols[s.protocol] }}
-            </option>
-          </select></label
-        >
-        <label
-          >模型<input
-            v-model.trim="proxy.model"
-            :required="!linked?.native"
-            list="choices"
-            :placeholder="
-              linked?.native ? '留空由客户端指定' : '选择或手动输入模型 ID'
-            " /><datalist id="choices">
-            <option v-for="m in linked?.models" :value="m" /></datalist
-        ></label>
-        <div class="row wrap">
-          <label
-            ><input type="checkbox" v-model="proxy.auto" />随 Cover 启动</label
-          ><label
-            ><input type="checkbox" v-model="proxy.strict" />严格模式 ·
-            阻断可识别的内联图片等媒体</label
-          >
+        <div class="form-row">
+          <label class="field grow">
+            <span class="field-label">供应商</span>
+            <select
+              v-model="proxy.provider"
+              @change="proxy.model = linked?.models[0] || ''"
+            >
+              <option v-for="s in state.providers" :key="s.id" :value="s.id">
+                {{ s.name }} · {{ protocols[s.protocol] }}
+              </option>
+            </select>
+          </label>
+          <label class="field grow">
+            <span class="field-label">模型</span>
+            <input
+              v-model.trim="proxy.model"
+              :required="!linked?.native"
+              list="choices"
+              :placeholder="
+                linked?.native
+                  ? '留空由客户端指定'
+                  : '选择或手动输入模型 ID'
+              "
+            />
+            <datalist id="choices">
+              <option v-for="m in linked?.models" :key="m" :value="m" />
+            </datalist>
+          </label>
         </div>
-        <details>
+        <div class="check-group">
+          <label class="check-line">
+            <input type="checkbox" v-model="proxy.auto" /><span>随 Cover 启动</span>
+          </label>
+          <label class="check-line">
+            <input type="checkbox" v-model="proxy.strict" /><span>
+              严格模式 · 阻断可识别的内联图片等媒体
+            </span>
+          </label>
+        </div>
+        <details class="rules-details">
           <summary>专属词库 · {{ proxy.rules.length }} 条</summary>
           <Rules
             v-model="proxy.rules"
@@ -640,33 +913,45 @@ watch(page, () => window.scrollTo(0, 0));
             @notice="notice"
           />
         </details>
-        <button class="primary">保存代理</button>
+        <div class="dialog-actions">
+          <button type="button" :disabled="busy" @click="close">取消</button>
+          <button class="primary">保存代理</button>
+        </div>
       </form>
-      <div class="stack" v-if="proxy && panel === 'client'">
-        <label
-          >客户端<select v-model="agent" @change="message = ''">
-            <option v-for="id in compatible" :value="id">
+      <div class="stack form" v-if="proxy && panel === 'client'">
+        <label class="field">
+          <span class="field-label">客户端</span>
+          <select v-model="agent" @change="message = ''">
+            <option v-for="id in compatible" :key="id" :value="id">
               {{ clients[id] }}
             </option>
-          </select></label
-        ><code>{{ endpoint(proxy) }}</code
-        ><small>{{ state.agents[agent] }}</small>
-        <small
-          >仅显示协议兼容的客户端。删除代理前，请先恢复已写入的配置。</small
-        >
-        <div v-if="!status(proxy)?.running" class="alert">
-          请先启动代理，再写入配置或启动客户端。
+          </select>
+        </label>
+        <div class="client-endpoint">
+          <span class="eyebrow-label">代理地址</span>
+          <code>{{ endpoint(proxy) }}</code>
         </div>
-        <div class="row wrap">
-          <button @click="clientAction('preview')">预览配置</button
-          ><button
+        <small class="agent-path" v-if="state.agents[agent]">
+          {{ state.agents[agent] }}
+        </small>
+        <small>
+          仅显示协议兼容的客户端。删除代理前，请先恢复已写入的配置。
+        </small>
+        <div v-if="!status(proxy)?.running" class="alert">
+          <TriangleAlert />
+          <span>请先启动代理，再写入配置或启动客户端。</span>
+        </div>
+        <div class="client-actions">
+          <button @click="clientAction('preview')">预览配置</button>
+          <button
             :disabled="!status(proxy)?.running"
             class="primary"
             @click="clientAction('apply')"
           >
-            写入配置</button
-          ><button @click="clientAction('restore')">恢复配置</button
-          ><button
+            写入配置
+          </button>
+          <button @click="clientAction('restore')">恢复配置</button>
+          <button
             :disabled="!status(proxy)?.running"
             @click="clientAction('launch')"
           >
@@ -676,14 +961,20 @@ watch(page, () => window.scrollTo(0, 0));
         <pre v-if="message">{{ message }}</pre>
       </div>
     </fieldset>
-    <div v-if="toast" role="status" :class="warning ? 'alert' : 'tip'">
-      {{ toast }}
+    <div
+      v-if="toast"
+      role="status"
+      class="dialog-toast"
+      :class="warning ? 'alert' : 'tip'"
+    >
+      <component :is="warning ? TriangleAlert : Check" /><span>{{ toast }}</span>
     </div>
   </dialog>
   <div
     v-if="toast && !panel"
     role="status"
-    class="toast row"
+    class="toast"
+    :class="{ error: warning }"
     @click="toast = ''"
   >
     <component :is="warning ? TriangleAlert : Check" />{{ toast }}

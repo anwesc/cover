@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,7 @@ func TestAgentsFromLabels(t *testing.T) {
 func TestMergeClaudeSettings(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	claudeDir := filepath.Join(home, ".claude")
 	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
@@ -119,6 +121,7 @@ func TestMergeClaudeSettings(t *testing.T) {
 
 func TestConfigureAgentSettingsClaude(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	if err := configureAgentSettings(io.Discard, "127.0.0.1:8317", []Agent{AgentClaude}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +140,7 @@ func TestConfigureAgentSettingsClaude(t *testing.T) {
 
 func TestWriteShellProfileBlock(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("SHELL", "/bin/zsh")
 
 	if _, err := writeShellProfile("127.0.0.1:8317", []Agent{AgentOpenAI, AgentClaude}); err != nil {
@@ -193,7 +197,7 @@ func TestMergeClaudeSettingsKeepsOtherEnvValuesAndBacksUp(t *testing.T) {
 	if backup, _ := os.ReadFile(path + settingsBackupSuffix); string(backup) != original {
 		t.Fatalf("backup=%q", backup)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("permissions changed to %v", info.Mode().Perm())
 	}
 }
@@ -201,6 +205,7 @@ func TestMergeClaudeSettingsKeepsOtherEnvValuesAndBacksUp(t *testing.T) {
 func TestShellProfileQuotesValuesAndSupportsFish(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("SHELL", "/usr/bin/fish")
 	path, err := writeShellProfile("127.0.0.1:8317", []Agent{AgentClaude})
@@ -222,6 +227,7 @@ func TestShellProfileQuotesValuesAndSupportsFish(t *testing.T) {
 func TestInstallKeepsConfiguredUpstream(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("SHELL", "/bin/zsh")
 	cfgPath := filepath.Join(home, ".config", "cover", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
@@ -252,6 +258,7 @@ func TestInstallKeepsConfiguredUpstream(t *testing.T) {
 
 func TestConfigureAgentSettingsDoesNotPrintOldCredentials(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	path, err := claudeSettingsPath()
 	if err != nil {
 		t.Fatal(err)

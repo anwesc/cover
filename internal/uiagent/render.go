@@ -1,0 +1,215 @@
+package uiagent
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+var malformed = errors.New("无法安全合并已有客户端配置，请检查格式或同名 Cover 条目")
+
+type object = map[string]any
+
+func (b Binding) render(i int, old []byte) ([]byte, error) {
+	switch b.Agent {
+	case "codex":
+		return b.toml(old)
+	case "dsh":
+		if i == 1 {
+			if bytes.Contains(old, []byte("COVER_DSH_LOCAL_KEY")) {
+				return nil, malformed
+			}
+			return []byte(string(old) + `
+COVER_DSH_LOCAL_KEY=` + b.Token + `
+`), nil
+		}
+		if bytes.Contains(old, []byte("llm-pi-ai-cover")) || bytes.Contains(old, []byte("provider: cover")) {
+			return nil, malformed
+		}
+		var rows []yaml.Node
+		if len(bytes.TrimSpace(old)) > 0 {
+			d := yaml.NewDecoder(bytes.NewReader(old))
+			if d.Decode(&rows) != nil || d.Decode(new(any)) != io.EOF {
+				return nil, malformed
+			}
+		}
+		entry := object{"insert": []object{{"id": "llm-pi-ai-cover", "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": object{"provider": "cover", "displayName": "Cover", "apiKeyEnv": "COVER_DSH_LOCAL_KEY", "api": apis[b.Protocol], "baseURL": b.url(), "models": []object{{"id": b.Model}}}}}}
+		var node yaml.Node
+		if node.Encode(entry) != nil {
+			return nil, malformed
+		}
+		return yaml.Marshal(append(rows, node))
+	}
+	doc := object{}
+	if len(bytes.TrimSpace(old)) > 0 {
+		decoder := json.NewDecoder(bytes.NewReader(old))
+		decoder.UseNumber()
+		if decoder.Decode(&doc) != nil || doc == nil || decoder.Decode(new(any)) != io.EOF {
+			return nil, malformed
+		}
+	}
+	if b.Agent == "claude" {
+		env, ok := doc["env"].(object)
+		if !ok {
+			if doc["env"] != nil {
+				return nil, malformed
+			}
+			env = object{}
+			doc["env"] = env
+		}
+		env["ANTHROPIC_BASE_URL"] = b.url()
+		if !b.Native {
+			delete(env, "ANTHROPIC_API_KEY")
+			env["ANTHROPIC_AUTH_TOKEN"] = b.Token
+		}
+		if b.Model != "" {
+			env["ANTHROPIC_MODEL"] = b.Model
+			doc["model"] = b.Model
+		}
+	} else {
+		provider := object{"name": "cover", "baseUrl": b.url(), "apiKey": b.Token, "type": "openai"}
+		switch b.Protocol {
+		case "messages":
+			provider["type"] = "anthropic"
+		case "responses":
+			provider["wireApi"] = "responses"
+		case "chat":
+			provider["wireApi"] = "completions"
+		}
+		for key, value := range map[string]object{"providers": provider, "models": {"id": b.Model, "provider": "cover"}} {
+			rows, ok := doc[key].([]any)
+			if !ok && doc[key] != nil {
+				return nil, malformed
+			}
+			for _, row := range rows {
+				m, ok := row.(object)
+				if !ok || m["name"] == "cover" || m["provider"] == "cover" {
+					return nil, malformed
+				}
+			}
+			doc[key] = append(rows, value)
+		}
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+// Codex root keys must precede the first table. Refuse ambiguous multiline
+// TOML instead of editing a key inside a string or a nested table.
+func (b Binding) toml(old []byte) ([]byte, error) {
+	text := string(old)
+	if strings.Contains(text, `"""`) || strings.Contains(text, "'''") || strings.Contains(text, "model_providers.cover") {
+		return nil, malformed
+	}
+	var out strings.Builder
+	if b.Model != "" {
+		fmt.Fprintf(&out, `model = %q
+`, b.Model)
+	}
+	// Both modes use a local provider without WebSockets. Native mode uses the
+	// client's existing account login; it must never receive a local token.
+	out.WriteString(`model_provider = 'cover'
+`)
+	root := true
+	for _, line := range strings.Split(text, `
+`) {
+		s := strings.TrimSpace(line)
+		if strings.HasPrefix(s, "[") {
+			root = false
+		}
+		if root {
+			key, _, ok := strings.Cut(s, "=")
+			key = strings.Trim(strings.TrimSpace(key), `"'`)
+			if ok && (key == "model_provider" || key == "openai_base_url" || key == "model" && b.Model != "") {
+				continue
+			}
+		}
+		out.WriteString(line + `
+`)
+	}
+	if b.Native {
+		fmt.Fprintf(&out, `
+[model_providers.cover]
+name = 'Cover'
+base_url = %q
+wire_api = 'responses'
+requires_openai_auth = true
+supports_websockets = false
+`, b.url())
+	} else {
+		fmt.Fprintf(&out, `
+[model_providers.cover]
+name = 'Cover'
+base_url = %q
+wire_api = 'responses'
+experimental_bearer_token = %q
+supports_websockets = false
+`, b.url(), b.Token)
+	}
+	plain, err := disableRequestCompression(out.String())
+	if err != nil {
+		return nil, err
+	}
+	return []byte(plain), nil
+}
+
+var (
+	featuresHeader = regexp.MustCompile(`^\s*\[\s*features\s*\]\s*(?:#.*)?$`)
+	featuresKey    = regexp.MustCompile(`^\s*features\s*\.\s*enable_request_compression\s*=`)
+	compressionKey = regexp.MustCompile(`^\s*enable_request_compression\s*=`)
+)
+
+// Cover only inspects uncompressed JSON. Codex enables zstd request
+// compression by default, so merge this feature override without discarding
+// the user's other feature settings or replacing an existing table.
+func disableRequestCompression(text string) (string, error) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if featuresKey.MatchString(line) {
+			lines[i] = "features.enable_request_compression = false"
+			return strings.Join(lines, "\n"), nil
+		}
+		if strings.HasPrefix(trimmed, "[") {
+			break
+		}
+		if strings.HasPrefix(trimmed, "features") && strings.Contains(trimmed, "=") {
+			return "", malformed
+		}
+	}
+	header := -1
+	for i, line := range lines {
+		if featuresHeader.MatchString(line) {
+			if header >= 0 {
+				return "", malformed
+			}
+			header = i
+		}
+	}
+	if header < 0 {
+		return text + "\n[features]\nenable_request_compression = false\n", nil
+	}
+	replaced := false
+	for i := header + 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "[") {
+			break
+		}
+		if compressionKey.MatchString(lines[i]) {
+			lines[i] = "enable_request_compression = false"
+			replaced = true
+		}
+	}
+	if !replaced {
+		lines = append(lines[:header+1], append([]string{"enable_request_compression = false"}, lines[header+1:]...)...)
+	}
+	return strings.Join(lines, "\n"), nil
+}
