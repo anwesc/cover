@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Cover Desktop
+Name[zh_CN]=Cover 桌面版
+GenericName=Local AI Privacy Proxy
+GenericName[zh_CN]=本地 AI 隐私代理
+Comment=Manage local privacy proxies for AI agents
+Comment[zh_CN]=管理面向 AI Agent 的本地隐私代理
+Exec=cover-desktop
+Icon=cover-desktop
+Terminal=false
+Categories=Development;Network;Utility;
+Keywords=Cover;AI;LLM;proxy;privacy;
+StartupNotify=true
+StartupWMClass=cover-desktop
+X-GNOME-UsesNotifications=true

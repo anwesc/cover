@@ -83,6 +83,9 @@ jobs:
       - name: Test release installer
         run: bash scripts/install_test.sh
 
+      - name: Test Linux desktop packaging
+        run: bash packaging/linux/install_test.sh
+
       - name: Test graceful daemon restart
         run: |
           go build -o "$RUNNER_TEMP/cover-lifecycle" ./cmd/cover

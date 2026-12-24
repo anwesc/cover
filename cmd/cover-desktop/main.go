@@ -41,7 +41,7 @@ func run() error {
 	d := &desktop{}
 	d.token = rand.Text()
 	var active atomic.Pointer[desktop]
-	d.app = application.New(application.Options{Name: "Cover Desktop", Icon: appicon, Assets: application.AssetOptions{Handler: d.assets()}, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.cover.desktop", OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+	d.app = application.New(application.Options{Name: "Cover Desktop", Icon: appicon, Linux: application.LinuxOptions{ApplicationID: "com.cover.desktop", ProgramName: "cover-desktop"}, Assets: application.AssetOptions{Handler: d.assets()}, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.cover.desktop", OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 		if a := active.Load(); a != nil {
 			a.show()
 		}

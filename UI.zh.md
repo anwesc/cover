@@ -38,3 +38,9 @@ Cover 默认带有「Codex · 账号登录」和「Claude Code · 账号登录�
 ## 构建
 
 前端已内嵌。修改前端后在 `web` 目录运行 `npm ci`、`npm test`、`npm run build`，同步提交 dist。仓库根目录执行 `go test ./...`，再执行 `go build -o cover-ui.exe ./cmd/cover-ui` 或 `GOOS=linux GOARCH=amd64 go build -o cover-ui-linux-amd64 ./cmd/cover-ui`。
+
+Linux 桌面启动器和图标可通过用户级安装器补齐（无需 sudo）：
+```bash
+bash packaging/linux/install.sh
+```
+脚本安装 `~/.local/bin/cover-desktop`、`~/.local/share/applications/cover-desktop.desktop` 及 hicolor 图标；`--uninstall` 可卸载。执行前请确认已下载或构建好 `dist/cover-desktop-linux-amd64`，也可以用 `--binary` 指定其他路径。详见 `packaging/linux/README.md`。
