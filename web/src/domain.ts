@@ -1,0 +1,82 @@
+export const protocols = {
+  responses: 'OpenAI Responses',
+  chat: 'Chat Completions',
+  messages: 'Anthropic Messages',
+}
+export type Protocol = keyof typeof protocols
+export type Rule = { value: string; regex: boolean; ignoreCase: boolean }
+export type Provider = {
+  id: string
+  name: string
+  url: string
+  protocol: Protocol
+  native: boolean
+  models: string[]
+  hasKey: boolean
+  persist: boolean
+}
+export type ProxyConfig = {
+  id: string
+  name: string
+  provider: string
+  model: string
+  port: number
+  rules: Rule[]
+  auto: boolean
+  strict: boolean
+}
+export type Status = {
+  running: boolean
+  requests: number
+  hits: number
+  errors: number
+  error: string
+}
+export type State = {
+  providers: Provider[]
+  proxies: ProxyConfig[]
+  rules: Rule[]
+  status: Record<string, Status>
+  agents: Record<string, string>
+}
+
+export function address(port: number, protocol?: Protocol) {
+  return `http://127.0.0.1:${port}${protocol === 'messages' ? '' : '/v1'}`
+}
+
+export function parseRules(content: string, json: boolean): Rule[] {
+  const text = content.replace(/^\uFEFF/, '')
+  const entries: unknown = json
+    ? JSON.parse(text)
+    : text
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+  if (!Array.isArray(entries))
+    throw new Error('请选择 JSON 数组或每行一个词的 TXT 文件')
+  return entries.map((v, i) => {
+    if (typeof v === 'string') v = { value: v }
+    if (
+      !v ||
+      typeof v.value !== 'string' ||
+      !v.value.trim() ||
+      (v.regex !== undefined && typeof v.regex !== 'boolean') ||
+      (v.ignoreCase !== undefined && typeof v.ignoreCase !== 'boolean')
+    ) {
+      throw new Error(`第 ${i + 1} 条规则格式错误，未导入`)
+    }
+    return { value: v.value, regex: !!v.regex, ignoreCase: !!v.ignoreCase }
+  })
+}
+
+export function mergeRules(...lists: Rule[][]) {
+  const unique = new Map<string, Rule>()
+  for (const list of lists)
+    for (const rule of list) {
+      unique.set(
+        JSON.stringify([rule.value, rule.regex, rule.ignoreCase]),
+        rule,
+      )
+    }
+  return [...unique.values()]
+}
