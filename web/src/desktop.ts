@@ -26,19 +26,28 @@ export function bindDesktopEvents(
   target: EventTarget,
   navigate: (page: number) => void,
   report: (message: string) => void,
+  refresh: () => void = () => {},
 ) {
   function page(event: Event) {
     const { detail } = event as CustomEvent
-    if ([0, 1, 2, 3].includes(detail)) navigate(detail)
+    if ([0, 1, 2, 3].includes(detail)) {
+      navigate(detail)
+      refresh()
+    }
   }
   function error(event: Event) {
     const { detail } = event as CustomEvent
     if (typeof detail === 'string' && detail.trim()) report(detail)
   }
+  function changed() {
+    refresh()
+  }
   target.addEventListener('cover-page', page)
   target.addEventListener('cover-error', error)
+  target.addEventListener('cover-refresh', changed)
   return () => {
     target.removeEventListener('cover-page', page)
     target.removeEventListener('cover-error', error)
+    target.removeEventListener('cover-refresh', changed)
   }
 }

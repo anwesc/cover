@@ -110,10 +110,13 @@ func (d *desktop) show() {
 	}
 	d.win.Focus()
 }
-func (d *desktop) event(name string, value any) {
+func (d *desktop) emit(name string, value any) {
 	data, _ := json.Marshal(value)
-	d.show()
 	d.win.ExecJS(fmt.Sprintf("window.dispatchEvent(new CustomEvent(%q,{detail:%s}))", name, data))
+}
+func (d *desktop) event(name string, value any) {
+	d.show()
+	d.emit(name, value)
 }
 func (d *desktop) watch(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
@@ -137,6 +140,7 @@ func (d *desktop) watch(ctx context.Context) {
 			if d.tray != nil {
 				d.menu(items)
 			}
+			d.emit("cover-refresh", nil)
 			_, n := counts(items)
 			if n > 0 && !failed && d.notify != nil && d.prefs.get().Notifications {
 				_ = d.notify.SendNotification(notifications.NotificationOptions{ID: "cover-failed", Title: "Cover Desktop", Body: "代理启动或监听异常，请打开控制面板检查。"})

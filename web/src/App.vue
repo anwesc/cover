@@ -18,6 +18,8 @@ import {
   ArrowRight,
   Activity,
   Gauge,
+  Eye,
+  RotateCcw,
   Check,
   TriangleAlert,
   LockKeyhole,
@@ -63,9 +65,7 @@ const globalRules = ref<Rule[]>([]),
   dirty = computed(() => JSON.stringify(globalRules.value) !== baseline.value);
 const provider = ref<Provider>(),
   proxy = ref<ProxyConfig>(),
-  key = ref(''),
-  agent = ref(''),
-  message = ref('');
+  key = ref('');
 const clients: Record<string, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
@@ -79,15 +79,35 @@ const active = (id: string) =>
   state.value.proxies.some((p) => p.provider === id && status(p)?.running);
 const endpoint = (p: ProxyConfig) => address(p.port, source(p)?.protocol);
 const linked = computed(() => proxy.value && source(proxy.value));
-const compatible = computed(() =>
-  Object.keys(clients).filter((id) =>
+const clientChoices = ref<Record<string, string>>({});
+const clientMessages = ref<Record<string, string>>({});
+function compatibleFor(p: ProxyConfig) {
+  const s = source(p);
+  return Object.keys(clients).filter((id) =>
     id === 'codex'
-      ? linked.value?.protocol === 'responses'
+      ? s?.protocol === 'responses'
       : id === 'claude'
-        ? linked.value?.protocol === 'messages'
-        : !linked.value?.native,
-  ),
-);
+        ? s?.protocol === 'messages'
+        : !s?.native,
+  );
+}
+function selectedAgent(p: ProxyConfig) {
+  const options = compatibleFor(p);
+  const selected = clientChoices.value[p.id];
+  return options.includes(selected) ? selected : options[0] || '';
+}
+function clearClientMessage(p: ProxyConfig) {
+  const next = { ...clientMessages.value };
+  delete next[p.id];
+  clientMessages.value = next;
+}
+function chooseClient(p: ProxyConfig, event: Event) {
+  clientChoices.value = {
+    ...clientChoices.value,
+    [p.id]: (event.target as HTMLSelectElement).value,
+  };
+  clearClientMessage(p);
+}
 const stats = computed(() => {
   const all = state.value.proxies.map(status).filter(Boolean);
   return [
@@ -190,6 +210,7 @@ if (desktop) {
     window,
     (i) => (page.value = i),
     (s) => notice(s, true),
+    () => { void refresh(); },
   );
   onUnmounted(() => {
     unbind();
@@ -216,7 +237,6 @@ function close() {
   modal.value?.close();
   panel.value = '';
   key.value = '';
-  message.value = '';
   provider.value = undefined;
   proxy.value = undefined;
 }
@@ -295,27 +315,25 @@ function editProxy(p?: ProxyConfig, s = state.value.providers[0]) {
       };
   open('proxy');
 }
-function connect(p: ProxyConfig) {
-  proxy.value = p;
-  agent.value = compatible.value[0];
-  open('client');
-}
-function clientAction(action: string) {
+function clientAction(p: ProxyConfig, action: string) {
+  const client = selectedAgent(p);
+  if (!client) return;
   if (
     action !== 'preview' &&
     !confirm(
-      `${({ apply: '写入配置', restore: '恢复配置', launch: '启动客户端' } as Record<string, string>)[action]}：${clients[agent.value]}？`,
+      `${({ apply: '写入配置', restore: '恢复配置', launch: '启动客户端' } as Record<string, string>)[action]}：${clients[client]}？`,
     )
   )
     return;
   run(async () => {
-    message.value = '';
-    message.value = (
+    clearClientMessage(p);
+    const result = (
       await api<{ message: string }>(action, {
-        id: proxy.value!.id,
-        agent: agent.value,
+        id: p.id,
+        agent: client,
       })
     ).message;
+    clientMessages.value = { ...clientMessages.value, [p.id]: result };
   });
 }
 function copy(p: ProxyConfig, secret = false) {
@@ -515,55 +533,71 @@ watch(page, () => window.scrollTo(0, 0));
                     </div>
                   </div>
                 </div>
-                <div class="card-actions">
-                  <button
-                    :class="status(p)?.running ? 'stop-btn' : 'soft'"
-                    @click="
-                      change(status(p)?.running ? 'stop' : 'start', {
-                        id: p.id,
-                      })
-                    "
-                  >
-                    <component :is="status(p)?.running ? Square : Play" />{{
-                      status(p)?.running ? '停止' : '启动'
-                    }}
-                  </button>
-                  <button
-                    class="icon"
-                    v-if="status(p)?.running"
-                    title="重启"
-                    aria-label="重启代理"
-                    @click="change('restart', { id: p.id })"
-                  >
-                    <RefreshCw />
-                  </button>
-                  <button
-                    class="icon"
-                    :disabled="status(p)?.running"
-                    title="停止后编辑"
-                    aria-label="编辑代理"
-                    @click="editProxy(p)"
-                  >
-                    <Pencil />
-                  </button>
-                  <button
-                    class="icon danger"
-                    :disabled="status(p)?.running"
-                    title="停止后删除"
-                    aria-label="删除代理"
-                    @click="
-                      change(
-                        'deleteProxy',
-                        { id: p.id },
-                        '如已写入客户端配置，请先恢复。确定删除代理 ' +
-                          p.name +
-                          '？',
-                      )
-                    "
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
+                <div class="card-aside">
+                  <div class="card-actions">
+                    <button
+                      :class="status(p)?.running ? 'stop-btn' : 'primary'"
+                      @click="
+                        change(status(p)?.running ? 'stop' : 'start', {
+                          id: p.id,
+                        })
+                      "
+                    >
+                      <component :is="status(p)?.running ? Square : Play" />{{
+                        status(p)?.running ? '停止' : '启动'
+                      }}
+                    </button>
+                    <button
+                      class="icon"
+                      v-if="status(p)?.running"
+                      title="重启"
+                      aria-label="重启代理"
+                      @click="change('restart', { id: p.id })"
+                    >
+                      <RefreshCw />
+                    </button>
+                    <button
+                      class="icon"
+                      :disabled="status(p)?.running"
+                      title="停止后编辑"
+                      aria-label="编辑代理"
+                      @click="editProxy(p)"
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      class="icon danger"
+                      :disabled="status(p)?.running"
+                      title="停止后删除"
+                      aria-label="删除代理"
+                      @click="
+                        change(
+                          'deleteProxy',
+                          { id: p.id },
+                          '如已写入客户端配置，请先恢复。确定删除代理 ' +
+                            p.name +
+                            '？',
+                        )
+                      "
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                  <dl class="metrics">
+                    <div>
+                      <dt>请求</dt>
+                      <dd>{{ status(p)?.requests || 0 }}</dd>
+                    </div>
+                    <div>
+                      <dt>命中</dt>
+                      <dd>{{ status(p)?.hits || 0 }}</dd>
+                    </div>
+                    <div :class="{ warn: status(p)?.errors }">
+                      <dt>错误</dt>
+                      <dd>{{ status(p)?.errors || 0 }}</dd>
+                    </div>
+                  </dl>
+                  </div>
               </header>
               <div class="endpoint-panel">
                 <div class="endpoint-copy">
@@ -572,7 +606,7 @@ watch(page, () => window.scrollTo(0, 0));
                 </div>
                 <div class="endpoint-actions">
                   <button class="ghost" title="复制地址" @click="copy(p)">
-                    <Copy />地址
+                    <Copy />复制地址
                   </button>
                   <button
                     v-if="!source(p)?.native"
@@ -582,27 +616,61 @@ watch(page, () => window.scrollTo(0, 0));
                   >
                     <KeyRound />复制令牌
                   </button>
-                  <button class="primary" @click="connect(p)">
-                    <Plug />接入客户端
+                </div>
+              </div>
+              <div class="client-access">
+                <div class="client-access-head">
+                  <label class="client-picker">
+                    <span class="eyebrow-label"><Plug />接入客户端</span>
+                    <select
+                      :value="selectedAgent(p)"
+                      :title="state.agents[selectedAgent(p)] || '未在该设备的 PATH 中检测到客户端命令行'"
+                      :aria-label="`选择 ${p.name} 的接入客户端`"
+                      @change="chooseClient(p, $event)"
+                    >
+                      <option v-for="id in compatibleFor(p)" :key="id" :value="id">
+                        {{ clients[id] }}
+                      </option>
+                    </select>
+                  </label>
+                </div>
+                <div class="client-actions">
+                  <button type="button" @click="clientAction(p, 'preview')">
+                    <Eye />预览配置
+                  </button>
+                  <button
+                    type="button"
+                    class="primary"
+                    :disabled="!status(p)?.running"
+                    :title="!status(p)?.running ? '请先启动代理' : undefined"
+                    @click="clientAction(p, 'apply')"
+                  >
+                    <Check />写入配置
+                  </button>
+                  <button type="button" @click="clientAction(p, 'restore')">
+                    <RotateCcw />恢复配置
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="!status(p)?.running"
+                    :title="!status(p)?.running ? '请先启动代理' : undefined"
+                    @click="clientAction(p, 'launch')"
+                  >
+                    <Play />启动客户端
+                  </button>
+                </div>
+                <div v-if="clientMessages[p.id]" class="client-result">
+                  <pre>{{ clientMessages[p.id] }}</pre>
+                  <button
+                    class="icon"
+                    type="button"
+                    aria-label="关闭接入结果"
+                    @click="clearClientMessage(p)"
+                  >
+                    <X />
                   </button>
                 </div>
               </div>
-              <footer class="card-foot">
-                <dl class="metrics">
-                  <div>
-                    <dt>请求</dt>
-                    <dd>{{ status(p)?.requests || 0 }}</dd>
-                  </div>
-                  <div>
-                    <dt>命中</dt>
-                    <dd>{{ status(p)?.hits || 0 }}</dd>
-                  </div>
-                  <div :class="{ warn: status(p)?.errors }">
-                    <dt>错误</dt>
-                    <dd>{{ status(p)?.errors || 0 }}</dd>
-                  </div>
-                </dl>
-              </footer>
               <div class="alert" v-if="status(p)?.error">
                 <TriangleAlert /><span>{{ status(p)?.error }}</span>
               </div>
@@ -717,24 +785,16 @@ watch(page, () => window.scrollTo(0, 0));
   <dialog ref="modal" @cancel.prevent="!busy && close()">
     <div class="dialog-head">
       <i class="dialog-icon" aria-hidden="true">
-        <component
-          :is="panel === 'client' ? Plug : provider ? Server : Network"
-        />
+        <component :is="provider ? Server : Network" />
       </i>
       <div class="grow">
         <h2>
-          {{
-            panel === 'client'
-              ? '接入客户端'
-              : (editing ? '编辑' : '添加') + (provider ? '供应商' : '代理')
-          }}
+          {{ (editing ? '编辑' : '添加') + (provider ? '供应商' : '代理') }}
         </h2>
         <small class="dialog-sub">{{
-          panel === 'client'
-            ? '选择客户端并管理其配置文件。'
-            : provider
-              ? '配置接口协议与认证方式。'
-              : '设置本地端口、模型与专属词库。'
+          provider
+            ? '配置接口协议与认证方式。'
+            : '设置本地端口、模型与专属词库。'
         }}</small>
       </div>
       <button class="icon" :disabled="busy" aria-label="关闭" @click="close">
@@ -918,48 +978,6 @@ watch(page, () => window.scrollTo(0, 0));
           <button class="primary">保存代理</button>
         </div>
       </form>
-      <div class="stack form" v-if="proxy && panel === 'client'">
-        <label class="field">
-          <span class="field-label">客户端</span>
-          <select v-model="agent" @change="message = ''">
-            <option v-for="id in compatible" :key="id" :value="id">
-              {{ clients[id] }}
-            </option>
-          </select>
-        </label>
-        <div class="client-endpoint">
-          <span class="eyebrow-label">代理地址</span>
-          <code>{{ endpoint(proxy) }}</code>
-        </div>
-        <small class="agent-path" v-if="state.agents[agent]">
-          {{ state.agents[agent] }}
-        </small>
-        <small>
-          仅显示协议兼容的客户端。删除代理前，请先恢复已写入的配置。
-        </small>
-        <div v-if="!status(proxy)?.running" class="alert">
-          <TriangleAlert />
-          <span>请先启动代理，再写入配置或启动客户端。</span>
-        </div>
-        <div class="client-actions">
-          <button @click="clientAction('preview')">预览配置</button>
-          <button
-            :disabled="!status(proxy)?.running"
-            class="primary"
-            @click="clientAction('apply')"
-          >
-            写入配置
-          </button>
-          <button @click="clientAction('restore')">恢复配置</button>
-          <button
-            :disabled="!status(proxy)?.running"
-            @click="clientAction('launch')"
-          >
-            启动客户端
-          </button>
-        </div>
-        <pre v-if="message">{{ message }}</pre>
-      </div>
     </fieldset>
     <div
       v-if="toast"

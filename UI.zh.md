@@ -8,6 +8,8 @@ Windows x64 双击 `cover-desktop.exe`，需 WebView2 Runtime。Linux x64 需要
 
 托盘可操作单个或全部代理、复制本地地址、启动兼容客户端。切换供应商或模型需在控制面板先停代理再编辑。仅使用会话密钥的代理在登录后需重新输入密钥。
 
+桌面端通过事件即时同步托盘操作后的界面状态。每张代理卡内可直接选择兼容客户端并执行预览配置、写入配置、恢复配置和启动客户端，无需打开额外弹窗；代理停止时仅禁用写入和启动操作。
+
 桌面版为独立 Go 模块。先在 web 目录运行 `npm ci && npm run build`，再进入 `cmd/cover-desktop`，Windows 执行 `go build -tags production -ldflags="-s -w -H windowsgui" -o cover-desktop.exe .`；Linux 执行 `CGO_ENABLED=0 go build -tags production,purego -o cover-desktop-linux-amd64 .`。该目录需单独执行 `go test ./...`。
 
 ## 浏览器版

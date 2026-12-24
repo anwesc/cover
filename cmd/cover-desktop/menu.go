@@ -47,11 +47,33 @@ func counts(items []uimanager.TrayItem) (running, failed int) {
 func add(m *application.Menu, label string, fn func()) {
 	m.Add(label).OnClick(func(*application.Context) { fn() })
 }
-func (d *desktop) action(id, action, agent string) {
-	data, _ := json.Marshal(map[string]string{"id": id, "action": action, "agent": agent})
-	if _, e := d.manager.Dispatch(context.Background(), data); e != nil {
-		d.event("cover-error", e.Error())
+func (d *desktop) dispatch(id, action, agent string) error {
+	data, err := json.Marshal(map[string]string{"id": id, "action": action, "agent": agent})
+	if err != nil {
+		return err
 	}
+	_, err = d.manager.Dispatch(context.Background(), data)
+	return err
+}
+func (d *desktop) action(id, action, agent string) {
+	if err := d.dispatch(id, action, agent); err != nil {
+		d.event("cover-error", err.Error())
+	}
+	d.emit("cover-refresh", nil)
+}
+func (d *desktop) bulkAction(items []uimanager.TrayItem, action string) {
+	go func() {
+		var failures []string
+		for _, p := range items {
+			if err := d.dispatch(p.ID, action, ""); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", p.Name, err))
+			}
+		}
+		if len(failures) > 0 {
+			d.event("cover-error", strings.Join(failures, "; "))
+		}
+		d.emit("cover-refresh", nil)
+	}()
 }
 func (d *desktop) menu(items []uimanager.TrayItem) {
 	running, failed := counts(items)
@@ -98,11 +120,7 @@ func (d *desktop) menu(items []uimanager.TrayItem) {
 		m.AddSeparator()
 		for i, action := range []string{"start", "stop", "restart"} {
 			add(m, []string{"全部启动", "全部停止", "全部重启"}[i], func() {
-				go func() {
-					for _, p := range items {
-						d.action(p.ID, action, "")
-					}
-				}()
+				d.bulkAction(items, action)
 			})
 		}
 	}
