@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -83,6 +84,12 @@ func (s *restorationSnapshot) safeCut(data []byte) int {
 	cut := len(data) - reserve
 	for moved := true; moved; {
 		moved = false
+		// 本地修改：SSE 上游已解出完整字符，字节预留区却可能落在字符内部。
+		// 只往回退，再检查新切点是否落在化名内。两种调整都只减小 cut，
+		// 因此不会循环不止，也不会提前发出尚未匹配完的化名。
+		for cut > 0 && cut < len(data) && !utf8.RuneStart(data[cut]) {
+			cut--
+		}
 		for start := max(0, cut-s.maxFakeLen+1); start < cut; start++ {
 			if s.matcher.first[data[start]] && s.matcher.spansCut(data, start, cut) {
 				cut, moved = start, true
