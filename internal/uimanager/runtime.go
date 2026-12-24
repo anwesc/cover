@@ -53,7 +53,7 @@ func (i *instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	i.requests.Add(1)
 	out := &response{ResponseWriter: w, instance: i}
 	if r.Host != i.server.Addr || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		http.Error(out, "local clients only", 403)
+		http.Error(out, "local clients only", http.StatusForbidden)
 		return
 	}
 	(*i.handler.Load()).ServeHTTP(out, r)

@@ -68,7 +68,7 @@ note = "existing"`},
 			}
 			write("external")
 			for _, op := range []string{"apply", "restore"} {
-				if _, err = Run(dir, op, b); !errors.Is(err, conflict) || read() != "external" {
+				if _, err = Run(dir, op, b); !errors.Is(err, errConflict) || read() != "external" {
 					t.Fatal(op, err)
 				}
 			}

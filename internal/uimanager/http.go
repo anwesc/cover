@@ -30,7 +30,7 @@ func (m *Manager) handler(addr, token string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`)
 		if r.Host != addr || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			http.Error(w, "forbidden", 403)
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		if r.URL.Path != "/api" {
@@ -39,7 +39,7 @@ func (m *Manager) handler(addr, token string) http.Handler {
 		}
 		origin := r.Header.Get("Origin")
 		if r.Method != "POST" || (origin != "" && origin != "http://"+addr) || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Cover")), []byte(token)) != 1 {
-			http.Error(w, "forbidden", 403)
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -47,13 +47,13 @@ func (m *Manager) handler(addr, token string) http.Handler {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
 		var q request
 		if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF {
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			_ = enc.Encode(result{"error": "请求格式有误或超过 4 MiB"})
 			return
 		}
 		data, err := m.execute(r.Context(), q)
 		if err != nil {
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			data = result{"error": err.Error()}
 		}
 		_ = enc.Encode(data)

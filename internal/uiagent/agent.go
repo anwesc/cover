@@ -87,7 +87,7 @@ type snapshot struct {
 	Applied  [32]byte
 }
 
-var conflict = errors.New("配置与备份不匹配或已被外部修改，未覆盖；请先核对备份")
+var errConflict = errors.New("配置与备份不匹配或已被外部修改，未覆盖；请先核对备份")
 
 func load(path string) (snapshot, error) {
 	s := snapshot{Path: path, Mode: 0600}
@@ -157,7 +157,7 @@ func Run(dir, action string, b Binding) (string, error) {
 	current := make([]snapshot, len(targets))
 	if state.Exists {
 		if json.Unmarshal(state.Original, &original) != nil || len(original) != len(targets) {
-			return "", conflict
+			return "", errConflict
 		}
 	} else if action == "restore" {
 		return "", errors.New("没有可恢复的备份")
@@ -174,7 +174,7 @@ func Run(dir, action string, b Binding) (string, error) {
 		}
 		o := original[i]
 		if o.Path != p || !(s.Exists && sha256.Sum256(s.Original) == o.Applied || s.Exists == o.Exists && bytes.Equal(s.Original, o.Original)) {
-			return "", conflict
+			return "", errConflict
 		}
 	}
 	next := append([]snapshot(nil), original...)

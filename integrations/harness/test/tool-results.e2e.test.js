@@ -320,6 +320,10 @@ for (const [source, representation] of sources.flatMap(source => ["JSON", "HTML"
     if (representation === "HTML") {
       await writeFile(join(coverDir, "config.yaml"), `  inline_reference:\n    pattern: 'Case-[0-9]{6}-ZX'\n    action: pseudonymize\n    generator: alias\n`, { flag: "a" });
     }
+    // Newer OMP releases expose discoverable MCP tools as bash subcommands by
+    // default. Disable that presentation here because this test exercises the
+    // top-level MCP tool-call path.
+    await writeFile(join(agentDir, "config.yml"), "tools:\n  commands: false\n");
     await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: source === "curl" ? {} : { fixture: { type: "sse", url: source === "http-mcp" ? httpMCPURL : mcpURL } } }));
     const env = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, ".config"), PI_CODING_AGENT_DIR: agentDir, COVER_BIN: binary, COVER_PROVIDERS: "deepseek=/", DEEPSEEK_API_KEY: "test", NO_COLOR: "1" };
     delete env.PI_SESSION_FILE; delete env.PI_ARTIFACTS_DIR; delete env.PI_TOOL_BRIDGE_URL; delete env.PI_TOOL_BRIDGE_SESSION;

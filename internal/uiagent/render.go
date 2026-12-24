@@ -12,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var malformed = errors.New("无法安全合并已有客户端配置，请检查格式或同名 Cover 条目")
+var errMalformed = errors.New("无法安全合并已有客户端配置，请检查格式或同名 Cover 条目")
 
 type object = map[string]any
 
@@ -23,26 +23,26 @@ func (b Binding) render(i int, old []byte) ([]byte, error) {
 	case "dsh":
 		if i == 1 {
 			if bytes.Contains(old, []byte("COVER_DSH_LOCAL_KEY")) {
-				return nil, malformed
+				return nil, errMalformed
 			}
 			return []byte(string(old) + `
 COVER_DSH_LOCAL_KEY=` + b.Token + `
 `), nil
 		}
 		if bytes.Contains(old, []byte("llm-pi-ai-cover")) || bytes.Contains(old, []byte("provider: cover")) {
-			return nil, malformed
+			return nil, errMalformed
 		}
 		var rows []yaml.Node
 		if len(bytes.TrimSpace(old)) > 0 {
 			d := yaml.NewDecoder(bytes.NewReader(old))
 			if d.Decode(&rows) != nil || d.Decode(new(any)) != io.EOF {
-				return nil, malformed
+				return nil, errMalformed
 			}
 		}
 		entry := object{"insert": []object{{"id": "llm-pi-ai-cover", "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": object{"provider": "cover", "displayName": "Cover", "apiKeyEnv": "COVER_DSH_LOCAL_KEY", "api": apis[b.Protocol], "baseURL": b.url(), "models": []object{{"id": b.Model}}}}}}
 		var node yaml.Node
 		if node.Encode(entry) != nil {
-			return nil, malformed
+			return nil, errMalformed
 		}
 		return yaml.Marshal(append(rows, node))
 	}
@@ -51,14 +51,14 @@ COVER_DSH_LOCAL_KEY=` + b.Token + `
 		decoder := json.NewDecoder(bytes.NewReader(old))
 		decoder.UseNumber()
 		if decoder.Decode(&doc) != nil || doc == nil || decoder.Decode(new(any)) != io.EOF {
-			return nil, malformed
+			return nil, errMalformed
 		}
 	}
 	if b.Agent == "claude" {
 		env, ok := doc["env"].(object)
 		if !ok {
 			if doc["env"] != nil {
-				return nil, malformed
+				return nil, errMalformed
 			}
 			env = object{}
 			doc["env"] = env
@@ -85,12 +85,12 @@ COVER_DSH_LOCAL_KEY=` + b.Token + `
 		for key, value := range map[string]object{"providers": provider, "models": {"id": b.Model, "provider": "cover"}} {
 			rows, ok := doc[key].([]any)
 			if !ok && doc[key] != nil {
-				return nil, malformed
+				return nil, errMalformed
 			}
 			for _, row := range rows {
 				m, ok := row.(object)
 				if !ok || m["name"] == "cover" || m["provider"] == "cover" {
-					return nil, malformed
+					return nil, errMalformed
 				}
 			}
 			doc[key] = append(rows, value)
@@ -104,7 +104,7 @@ COVER_DSH_LOCAL_KEY=` + b.Token + `
 func (b Binding) toml(old []byte) ([]byte, error) {
 	text := string(old)
 	if strings.Contains(text, `"""`) || strings.Contains(text, "'''") || strings.Contains(text, "model_providers.cover") {
-		return nil, malformed
+		return nil, errMalformed
 	}
 	var out strings.Builder
 	if b.Model != "" {
@@ -182,14 +182,14 @@ func disableRequestCompression(text string) (string, error) {
 			break
 		}
 		if strings.HasPrefix(trimmed, "features") && strings.Contains(trimmed, "=") {
-			return "", malformed
+			return "", errMalformed
 		}
 	}
 	header := -1
 	for i, line := range lines {
 		if featuresHeader.MatchString(line) {
 			if header >= 0 {
-				return "", malformed
+				return "", errMalformed
 			}
 			header = i
 		}

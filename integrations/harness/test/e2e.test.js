@@ -119,7 +119,9 @@ test("Pi and OMP send protected values through Cover and receive restored output
 
   const ompAgent = join(root, "omp-agent");
   mkdirSync(ompAgent, { recursive: true });
-  const ompOutput = await run("omp", ["-e", extension, "--no-session", "--no-tools", "--no-title", "-p", "--model", "deepseek/deepseek-v4-flash", `Repeat this exact value: ${secret}`], {
+  // OMP rejects --no-tools together with an explicit extension. The mock
+  // server returns plain text, so leaving tools enabled keeps this prompt test intact.
+  const ompOutput = await run("omp", ["-e", extension, "--no-session", "--no-title", "-p", "--model", "deepseek/deepseek-v4-flash", `Repeat this exact value: ${secret}`], {
     ...commonEnv,
     PI_CODING_AGENT_DIR: ompAgent,
   }, root);
@@ -135,7 +137,7 @@ test("Pi and OMP send protected values through Cover and receive restored output
   const stopDriver = join(root, "stop-cover.js");
   writeFileSync(stopDriver, `import { execFileSync } from "node:child_process";\nexport default function(pi) { pi.on("session_start", async () => { execFileSync(${JSON.stringify(coverBinary)}, ["stop"], { env: process.env, timeout: 10000 }); }); }\n`);
   const directStart = received.length;
-  const direct = await run("omp", ["-e", extension, "-e", stopDriver, "--no-session", "--no-tools", "--no-title", "-p", "--model", "deepseek/deepseek-v4-flash", `Repeat this exact value: ${secret}`], {
+  const direct = await run("omp", ["-e", extension, "-e", stopDriver, "--no-session", "--no-title", "-p", "--model", "deepseek/deepseek-v4-flash", `Repeat this exact value: ${secret}`], {
     ...commonEnv, PI_CODING_AGENT_DIR: ompAgent,
   }, root);
   await stopped;
@@ -145,7 +147,7 @@ test("Pi and OMP send protected values through Cover and receive restored output
   cover = spawn(coverBinary, ["start"], { env: commonEnv, stdio: ["ignore", "ignore", "pipe"] });
   await waitForPort(coverPort);
   const recoveredStart = received.length;
-  const recovered = await run("omp", ["-e", extension, "--no-session", "--no-tools", "--no-title", "-p", "--model", "deepseek/deepseek-v4-flash", `Repeat this exact value: ${secret}`], {
+  const recovered = await run("omp", ["-e", extension, "--no-session", "--no-title", "-p", "--model", "deepseek/deepseek-v4-flash", `Repeat this exact value: ${secret}`], {
     ...commonEnv, PI_CODING_AGENT_DIR: ompAgent,
   }, root);
   assert.ok(recovered.includes(secret), "restored protection did not return the reply");

@@ -161,7 +161,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	header := make(http.Header)
 	if !h.authorize(r, header) {
-		http.Error(w, "unauthorized", 401)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if models {
@@ -175,12 +175,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if (r.Header.Get("Content-Type") != "" && ct != "application/json") || (r.Header.Get("Content-Encoding") != "" && r.Header.Get("Content-Encoding") != "identity") {
-		http.Error(w, "expected uncompressed JSON", 415)
+		http.Error(w, "expected uncompressed JSON", http.StatusUnsupportedMediaType)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
 	if err != nil {
-		http.Error(w, "cannot read request", 413)
+		http.Error(w, "cannot read request", http.StatusRequestEntityTooLarge)
 		return
 	}
 	// Normalize duplicate keys before inspection so downstream parsers cannot
@@ -189,13 +189,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dec.UseNumber()
 	var obj map[string]any
 	if !json.Valid(body) || dec.Decode(&obj) != nil || obj == nil {
-		http.Error(w, "invalid request", 400)
+		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 	policy := "allow"
 	if h.o.Strict {
 		if hasMedia(obj) {
-			http.Error(w, "media blocked", 403)
+			http.Error(w, "media blocked", http.StatusForbidden)
 			return
 		}
 		policy = "block"
@@ -205,34 +205,34 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		model = h.o.Model
 	}
 	if strings.TrimSpace(model) == "" {
-		http.Error(w, "missing model", 400)
+		http.Error(w, "missing model", http.StatusBadRequest)
 		return
 	}
 	delete(obj, "model")
 	body, err = json.Marshal(obj)
 	if err != nil {
-		http.Error(w, "invalid request", 400)
+		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 	red := newRedactor(h.detector)
 	result, err := red.Transform(body, "request", false, policy)
 	if err != nil {
-		http.Error(w, "cannot inspect request", 422)
+		http.Error(w, "cannot inspect request", http.StatusUnprocessableEntity)
 		return
 	}
 	if result.Blocked {
-		http.Error(w, "request blocked", 403)
+		http.Error(w, "request blocked", http.StatusForbidden)
 		return
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(result.Body, &fields) != nil || fields == nil {
-		http.Error(w, "cannot bind model", 422)
+		http.Error(w, "cannot bind model", http.StatusUnprocessableEntity)
 		return
 	}
 	fields["model"], _ = json.Marshal(model)
 	body, err = json.Marshal(fields)
 	if err != nil {
-		http.Error(w, "invalid request", 400)
+		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 	target := h.target
@@ -254,7 +254,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		http.Error(w, "invalid upstream", 502)
+		http.Error(w, "invalid upstream", http.StatusBadGateway)
 		return
 	}
 	req.Header = header
@@ -267,7 +267,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		http.Error(w, "upstream request failed", 502)
+		http.Error(w, "upstream request failed", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -276,7 +276,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func respond(w http.ResponseWriter, resp *http.Response, red *redact.Redactor) {
 	if resp.StatusCode < 200 || (resp.StatusCode >= 300 && resp.StatusCode < 400) || resp.Header.Get("Content-Encoding") != "" {
-		http.Error(w, "unexpected upstream response", 502)
+		http.Error(w, "unexpected upstream response", http.StatusBadGateway)
 		return
 	}
 	const limit = 32 << 20
@@ -308,7 +308,7 @@ func respond(w http.ResponseWriter, resp *http.Response, red *redact.Redactor) {
 	}
 	data, err := io.ReadAll(source)
 	if err != nil || body.N == 0 {
-		http.Error(w, "cannot read upstream response", 502)
+		http.Error(w, "cannot read upstream response", http.StatusBadGateway)
 		return
 	}
 	if json.Valid(data) {

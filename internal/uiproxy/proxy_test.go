@@ -85,7 +85,7 @@ func TestLocalOnly(t *testing.T) {
 		if r.URL.Path != "/responses" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected forward")
 		}
-		http.Redirect(w, r, "/other", 307)
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 	}))
 	defer s.Close()
 	hits := 0
