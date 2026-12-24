@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -67,11 +66,11 @@ func Command() *cobra.Command {
 	var noBrowser bool
 	cmd := &cobra.Command{Use: "ui", Short: "启动本地 Cover 管理界面", Args: cobra.NoArgs, SilenceUsage: true, RunE: func(cmd *cobra.Command, args []string) error {
 		if dir == "" {
-			base, err := os.UserConfigDir()
+			var err error
+			dir, err = DefaultDir()
 			if err != nil {
 				return err
 			}
-			dir = filepath.Join(base, "cover-ui")
 		}
 		ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {

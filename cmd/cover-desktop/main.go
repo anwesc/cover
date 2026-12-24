@@ -11,7 +11,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"log"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"time"
@@ -35,15 +34,14 @@ func run() error {
 	login := flag.Bool("login", false, "start at login")
 	noTray := flag.Bool("no-tray", false, "disable tray")
 	flag.Parse()
-	base, e := os.UserConfigDir()
+	dir, e := uimanager.DefaultDir()
 	if e != nil {
 		return e
 	}
-	dir := filepath.Join(base, "cover-ui")
 	d := &desktop{}
 	d.token = rand.Text()
 	var active atomic.Pointer[desktop]
-	d.app = application.New(application.Options{Name: "Cover Desktop", Icon: shield(1), Assets: application.AssetOptions{Handler: d.assets()}, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.cover.desktop", OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+	d.app = application.New(application.Options{Name: "Cover Desktop", Icon: appicon, Assets: application.AssetOptions{Handler: d.assets()}, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.cover.desktop", OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 		if a := active.Load(); a != nil {
 			a.show()
 		}

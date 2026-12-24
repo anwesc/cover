@@ -33,7 +33,7 @@ Cover 默认带有「Codex · 账号登录」和「Claude Code · 账号登录�
 4. 启动代理，打开客户端配置，先预览再写入。Codex 需要 Responses，Claude Code 需要 Messages；DSH 和 Copilot CLI 需选择 Cover 模型。DSH 默认 web profile，可用 DSH_PROFILE 指定。关闭冲突的客户端再写入，重启客户端验证。Codex 和 Claude 可沿用账号登录，Copilot 与 DSH 使用各自支持的配置方式；仅支持未压缩 HTTP JSON 和 SSE，不转换协议。
 5. 切换或删除代理前先恢复原配置。恢复检测到外部修改会停止，需人工核对备份。独立启动依赖 PATH 中的可执行文件，不支持 Windows 批处理启动器；原生模式可能需重新登录。
 
-管理数据默认在系统用户配置目录下的 `cover-ui`，含本地令牌、词库及可能包含原凭据的客户端备份，务必限制目录权限，不要提交或分享。代理统计为当前运行实例累计值，重启清零。
+管理数据默认保存在共享配置目录 `cover-ui`：Windows 使用 `%USERPROFILE%\.config\cover-ui`，Linux 默认使用 `$XDG_CONFIG_HOME/cover-ui`（通常为 `~/.config/cover-ui`）。升级后会先把旧的 Windows `%APPDATA%\cover-ui` 自动迁移到新位置；若新目录已有数据则不覆盖。目录包含本地令牌、词库及可能包含原凭据的客户端备份，务必限制目录权限，不要提交或分享。代理统计为当前运行实例累计值，重启清零。
 
 ## 构建
 
