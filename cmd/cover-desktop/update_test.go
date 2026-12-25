@@ -46,3 +46,9 @@ func TestConfiguredUpdateSources(t *testing.T) {
 		t.Fatalf("default source = %v, %v", base, err)
 	}
 }
+
+func TestDefaultUpdateRepository(t *testing.T) {
+	if updateRepository != "anwesc/cover" {
+		t.Fatalf("default update repository = %q", updateRepository)
+	}
+}

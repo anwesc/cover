@@ -58,7 +58,7 @@ func updateCmd() *cobra.Command {
 				}
 				return nil
 			}}
-			const base = "https://github.com/DavidCarliez/cover/releases"
+			const base = "https://github.com/anwesc/cover/releases"
 			if tag == "" {
 				tag, err = updater.Latest(cmd.Context(), client, base)
 				if err != nil {

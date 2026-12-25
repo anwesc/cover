@@ -50,7 +50,7 @@ extractor (`tar` on Linux/macOS or `unzip` on Windows), and `sha256sum`,
 `shasum`, or `openssl` for verification.
 
 Prebuilt Linux, macOS, and Windows archives and their checksums are available
-from [GitHub Releases](https://github.com/DavidCarliez/cover/releases).
+from [GitHub Releases](https://github.com/anwesc/cover/releases).
 
 For a non-interactive install:
 

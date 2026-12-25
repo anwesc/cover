@@ -28,7 +28,7 @@ var (
 	version          = "dev"
 	commit           = "none"
 	date             = "unknown"
-	updateRepository = "DavidCarliez/cover"
+	updateRepository = "anwesc/cover"
 )
 
 type updateInfo struct {
