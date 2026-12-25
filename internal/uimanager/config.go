@@ -50,6 +50,9 @@ type config struct {
 	// providers that already existed with multiple protocols. Later deletions
 	// must not make them reappear.
 	ProtocolProxiesSeeded bool `json:"protocolProxiesSeeded,omitempty"`
+	// ProxiesAutoStartSeeded records the one-time switch that makes existing
+	// proxies start with Cover by default. Later explicit auto=false choices persist.
+	ProxiesAutoStartSeeded bool `json:"proxiesAutoStartSeeded,omitempty"`
 }
 
 type Manager struct {
@@ -82,7 +85,7 @@ func (c config) proxy(id string) (Proxy, bool) {
 	return Proxy{}, false
 }
 
-// addAutoProxies creates a default stopped proxy for each usable protocol
+// addAutoProxies creates a default auto-start proxy for each usable protocol
 // (known model or native login pass-through) that does not already have a
 // proxy for this provider. It runs on every provider save, so newly added
 // protocols get a default proxy without duplicating existing protocols.
@@ -143,7 +146,7 @@ func (c *config) addAutoProxies(p provider.Provider) []Proxy {
 		if usableCount > 1 {
 			name = p.Name + " · " + autoProxyProtocolName(ep.Protocol)
 		}
-		q := Proxy{ID: id, Name: name, Provider: p.ID, Protocol: ep.Protocol, Port: port, Rules: []proxy.Rule{}, Strict: true}
+		q := Proxy{ID: id, Name: name, Provider: p.ID, Protocol: ep.Protocol, Port: port, Rules: []proxy.Rule{}, Strict: true, Auto: true}
 		if len(ep.Models) > 0 {
 			q.Model = ep.Models[0]
 		}
@@ -306,6 +309,13 @@ func Open(dir string) (*Manager, error) {
 			}
 		}
 		c.ProtocolProxiesSeeded = true
+		changed = true
+	}
+	if !c.ProxiesAutoStartSeeded {
+		for i := range c.Proxies {
+			c.Proxies[i].Auto = true
+		}
+		c.ProxiesAutoStartSeeded = true
 		changed = true
 	}
 	if changed {

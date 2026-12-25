@@ -23,7 +23,7 @@ func TestNewProviderCreatesProxyOnce(t *testing.T) {
 		t.Fatalf("want one automatic proxy, got %d", len(m.cfg.Proxies))
 	}
 	q := proxyForTest(t, m, v.ID)
-	if q.Name != "Company 代理" || q.Model != "model-a" || q.Auto || !q.Strict || q.Rules == nil {
+	if q.Name != "Company 代理" || q.Model != "model-a" || !q.Auto || !q.Strict || q.Rules == nil {
 		t.Fatalf("unexpected automatic proxy: %+v", q)
 	}
 	if !strings.HasPrefix(m.cfg.Tokens[q.ID], "cover_local_") {
@@ -74,8 +74,11 @@ func TestBackfillsDefaultProviderProxiesOnce(t *testing.T) {
 	}
 	codex := proxyForTest(t, reopened, "codex-account")
 	claude := proxyForTest(t, reopened, "claude-account")
-	if codex.Port == claude.Port || codex.Auto || claude.Auto {
+	if codex.Port == claude.Port || !codex.Auto || !claude.Auto {
 		t.Fatalf("invalid backfilled proxies: %+v %+v", codex, claude)
+	}
+	if _, err = reopened.execute(context.Background(), request{Action: "stop", ID: codex.ID}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = reopened.execute(context.Background(), request{Action: "deleteProxy", ID: codex.ID}); err != nil {
 		t.Fatal(err)

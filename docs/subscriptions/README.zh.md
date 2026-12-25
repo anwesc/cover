@@ -29,7 +29,21 @@ http://127.0.0.1:8788/cover-rules.json?token=<同一个 token>
 
 不设置 `COVER_RULES_TOKEN` 时不校验 token。脚本每次请求都会重新读取文件并计算 ETag：替换文件即发布新 revision，同一 ETag 的条件请求返回 304。支持 GET/HEAD，`/healthz` 永远返回 `ok`。
 
-上线请放在 HTTPS 反向代理后面（默认只监听本机）。Caddy 示例：
+## HTTPS 部署
+
+远程设备访问 Cover 的订阅地址必须使用 HTTPS；只有 `127.0.0.1` 允许 HTTP。
+
+### Caddy 自动 TLS（推荐）
+
+1. 把 `rules.example.com` 的 DNS A/AAAA 指向服务器公网 IP；放行入站 TCP 80、443（Windows 防火墙/云安全组同样要放行）。
+2. 在本机启动 Node 服务（默认只监听 `127.0.0.1:8788`，不要暴露它）：
+
+```powershell
+$env:COVER_RULES_TOKEN = "<随机长串>"
+node scripts/cover-rules-server.mjs --file dist/private-rules/your-rules.json --port 8788
+```
+
+3. 新建 `Caddyfile`：
 
 ```caddy
 rules.example.com {
@@ -37,7 +51,42 @@ rules.example.com {
 }
 ```
 
-然后订阅地址为 `https://rules.example.com/cover-rules.json?token=<token>`。也可以直接用 TLS：`--cert cert.pem --key key.pem --host 0.0.0.0`。
+4. 启动 Caddy；它会自动申请并续期 Let's Encrypt 证书：
+
+```powershell
+caddy run --config Caddyfile
+```
+
+5. Cover 填 `https://rules.example.com/cover-rules.json?token=<随机长串>`。
+
+### Node 直接 TLS
+
+已拿到 CA 签发证书（`fullchain.pem` / `privkey.pem`）时：
+
+```powershell
+$env:COVER_RULES_TOKEN = "<随机长串>"
+node scripts/cover-rules-server.mjs --file dist/private-rules/your-rules.json `
+  --host 0.0.0.0 --port 8443 `
+  --cert C:\certs\fullchain.pem --key C:\certs\privkey.pem
+```
+
+订阅地址形如 `https://域名:8443/cover-rules.json?token=<随机长串>`。证书必须被系统信任；自签名证书 Cover 默认不接受。
+
+### 没有公网域名：临时隧道
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8788
+```
+
+把输出里的 `https://xxx.trycloudflare.com` 加上 `/cover-rules.json?token=<随机长串>` 即可。临时隧道重启后地址会变化。
+
+### 验证
+
+```powershell
+curl.exe -i "https://rules.example.com/cover-rules.json?token=<随机长串>"
+```
+
+看到 `HTTP/1.1 200 OK` 和完整 JSON 即部署成功。
 
 可用参数：`--file`（必填）、`--port`、`--host`、`--route`、`--cert`、`--key`；`COVER_RULES_FILE` / `COVER_RULES_PORT` / `COVER_RULES_HOST` 也可设默认值。`--port 0` 会选取一个空闲端口。
 

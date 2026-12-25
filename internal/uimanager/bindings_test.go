@@ -99,3 +99,38 @@ func TestClientBindingsSharedAndSingleSlot(t *testing.T) {
 func bindingURL(p Proxy) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/v1", p.Port)
 }
+
+func TestDeleteProxyUnbindsClients(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("COPILOT_PROVIDERS_CONFIG", filepath.Join(dir, "copilot", "providers.json"))
+	t.Setenv("DSH_HOME", filepath.Join(dir, "dsh"))
+	t.Setenv("DSH_PROFILE", "test")
+	m, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	do := func(q request) {
+		t.Helper()
+		if _, err := m.execute(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := provider.Provider{ID: "company", Name: "Company", Protocol: "responses", URL: "https://example.invalid/v1", Models: []string{"model-one"}}
+	do(request{Action: "provider", Provider: v, Key: "ephemeral-test"})
+	p := proxyForTest(t, m, v.ID)
+	do(request{Action: "start", ID: p.ID})
+	do(request{Action: "apply", ID: p.ID, Agent: "copilot"})
+	do(request{Action: "apply", ID: p.ID, Agent: "dsh"})
+	if got := agent.ActiveBindings(m.dir); !slices.Contains(got["copilot"], p.ID) || !slices.Contains(got["dsh"], p.ID) {
+		t.Fatalf("bindings were not created: %v", got)
+	}
+	do(request{Action: "stop", ID: p.ID})
+	do(request{Action: "deleteProxy", ID: p.ID})
+	if _, ok := m.cfg.proxy(p.ID); ok {
+		t.Fatal("bound proxy was not deleted")
+	}
+	if got := agent.ActiveBindings(m.dir); slices.Contains(got["copilot"], p.ID) || slices.Contains(got["dsh"], p.ID) {
+		t.Fatalf("bindings survived deletion: %v", got)
+	}
+}

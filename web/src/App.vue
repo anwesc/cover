@@ -430,6 +430,25 @@ function change(action: string, body: object, prompt = '') {
     );
   });
 }
+function deleteProxy(p: ProxyConfig) {
+  const agents = boundAgents(p).map((id) => clients[id]);
+  const prompt = agents.length
+    ? `「${p.name}」已接入 ${agents.join('、')}。删除前会先解除接入并恢复这些客户端的原始配置，然后删除代理。继续？`
+    : `确定删除代理「${p.name}」？`;
+  if (!confirm(prompt)) return;
+  run(async () => {
+    const body = { id: p.id };
+    try {
+      await api('deleteProxy', body);
+    } catch (e) {
+      if (!isConflict(e)) throw e;
+      if (!confirm(`解除接入时发现客户端配置被外部修改过。继续前会把当前配置另存到 agent-backups/conflicts，再恢复原始备份并删除代理。确定继续？`)) return;
+      await api('deleteProxy', { ...body, force: true });
+    }
+    await refresh();
+    notice('代理已删除');
+  });
+}
 const uid = () => crypto.randomUUID().slice(0, 18);
 const currentEndpoint = computed<ProviderEndpoint | undefined>(
   () => provider.value?.protocols?.[activeProtocol.value],
@@ -645,7 +664,7 @@ function editProxy(p?: ProxyConfig, s = state.value.providers[0]) {
       protocol: first?.protocol || 'responses',
       port,
       model: first?.models[0] || '',
-      auto: false,
+      auto: true,
       strict: true,
       dropVerbosity: false,
       rules: [],
@@ -982,18 +1001,10 @@ watch(page, () => window.scrollTo(0, 0));
                     </button>
                     <button
                       class="icon danger"
-                      :disabled="status(p)?.running || boundAgents(p).length > 0"
-                      :title="boundAgents(p).length ? '请先解除客户端接入' : '停止后删除'"
+                      :disabled="status(p)?.running"
+                      :title="status(p)?.running ? '停止后删除' : boundAgents(p).length ? '删除前会解除客户端接入' : '删除代理'"
                       aria-label="删除代理"
-                      @click="
-                        change(
-                          'deleteProxy',
-                          { id: p.id },
-                          '请先解除客户端接入。确定删除代理 ' +
-                            p.name +
-                            '？',
-                        )
-                      "
+                      @click="deleteProxy(p)"
                     >
                       <Trash2 />
                     </button>
@@ -1403,7 +1414,7 @@ watch(page, () => window.scrollTo(0, 0));
                 <button type="button" class="soft" :disabled="!modelDraft.trim()" @click="addModels"><Plus />添加模型</button>
               </div>
               <small class="field-hint">模型可手动添加或点「获取模型」；获取结果会合并去重，不清掉已有模型，不需要的模型点 × 删除。</small>
-              <small class="field-hint">保存供应商后会为每个有模型（或账号透传）的协议各创建一个默认停止的代理；同协议已有代理时不重复，升级时会一次性补齐旧多协议供应商缺失的协议代理。</small>
+              <small class="field-hint">保存供应商后会为每个有模型（或账号透传）的协议各创建一个默认随 Cover 启动的代理；同协议已有代理时不重复，升级时会一次性补齐旧多协议供应商缺失的协议代理。</small>
             </template>
             <div v-else class="native-note">
               <ShieldCheck />

@@ -3,6 +3,7 @@ package uimanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -209,9 +210,11 @@ func (m *Manager) changeProxy(q request) error {
 	if m.running[p.ID] != nil {
 		return errors.New("请先停止代理")
 	}
-	for _, ids := range agent.ActiveBindings(m.dir) {
-		if slices.Contains(ids, p.ID) {
-			return errors.New("请先移除该代理的客户端接入")
+	if !remove {
+		for _, ids := range agent.ActiveBindings(m.dir) {
+			if slices.Contains(ids, p.ID) {
+				return errors.New("请先移除该代理的客户端接入")
+			}
 		}
 	}
 
@@ -222,6 +225,14 @@ func (m *Manager) changeProxy(q request) error {
 	if remove {
 		if idx < 0 {
 			return errors.New("找不到代理")
+		}
+		for agentName, ids := range agent.ActiveBindings(m.dir) {
+			if !slices.Contains(ids, p.ID) {
+				continue
+			}
+			if _, err := m.unbind(agentName, p.ID, q.Force); err != nil {
+				return fmt.Errorf("解除 %s 接入失败: %w", agentName, err)
+			}
 		}
 		c.Proxies = slices.Delete(c.Proxies, idx, idx+1)
 		delete(c.Tokens, p.ID)

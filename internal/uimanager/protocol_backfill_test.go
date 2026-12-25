@@ -50,6 +50,9 @@ func TestBackfillAllProtocolProxiesOnce(t *testing.T) {
 	if chatID == "" {
 		t.Fatal("chat proxy not created")
 	}
+	if _, err := m.execute(context.Background(), request{Action: "stop", ID: chatID}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := m.execute(context.Background(), request{Action: "deleteProxy", ID: chatID}); err != nil {
 		t.Fatal(err)
 	}

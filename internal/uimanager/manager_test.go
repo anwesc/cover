@@ -129,8 +129,13 @@ func TestParallelProxies(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer again.Close()
-	if len(again.running) != 0 || len(again.failures) != 3 {
-		t.Fatal("missing credentials did not stop autostart")
+	if len(again.failures) != 3 {
+		t.Fatalf("missing credentials should fail three custom proxies, got %v", again.failures)
+	}
+	for _, id := range []string{"alpha", "beta", "gamma"} {
+		if again.running[id] != nil || again.failures[id] == "" {
+			t.Fatalf("missing credentials did not stop autostart for %s", id)
+		}
 	}
 }
 
@@ -150,13 +155,16 @@ func TestSeedsAccountProvidersOnce(t *testing.T) {
 			t.Fatalf("bad preset %q: %+v", id, p)
 		}
 		q := proxyForTest(t, m, id)
-		if q.Name != p.Name+" 代理" || q.Model != "" || q.Auto || !q.Strict || q.Provider != id {
+		if q.Name != p.Name+" 代理" || q.Model != "" || !q.Auto || !q.Strict || q.Provider != id {
 			t.Fatalf("bad preset proxy for %q: %+v", id, q)
 		}
 	}
 	codexProxy := proxyForTest(t, m, "codex-account")
 	if _, err = m.execute(context.Background(), request{Action: "deleteProvider", ID: "codex-account"}); err == nil {
 		t.Fatal("deleted a provider with a linked proxy")
+	}
+	if _, err = m.execute(context.Background(), request{Action: "stop", ID: codexProxy.ID}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = m.execute(context.Background(), request{Action: "deleteProxy", ID: codexProxy.ID}); err != nil {
 		t.Fatal(err)
