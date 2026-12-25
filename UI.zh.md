@@ -61,6 +61,6 @@ bash packaging/linux/install.sh
 
 ## 词库订阅
 
-全局词库页面可添加只读订阅：填写名称、HTTPS 地址、刷新间隔（仅手动/6 小时/24 小时/7 天）和是否自动应用。支持 `cover.rules/v1` 的 JSON（`schema`、`revision`、`rules`）、规则数组和每行一条的 TXT。
+全局词库页面可添加只读订阅：填写名称、HTTPS 地址、刷新间隔（仅手动/6 小时/24 小时/7 天）和是否自动应用。 词库转换示例与订阅端部署步骤见 [docs/subscriptions/README.zh.md](docs/subscriptions/README.zh.md)。支持 `cover.rules/v1` 的 JSON（`schema`、`revision`、`rules`）、规则数组和每行一条的 TXT。
 
 默认同步后先保存待确认快照并展示新增/移除差异；点击「应用更新」才进入全局生效规则，也可放弃或回退上一版。订阅规则与本地规则合并去重，停用/删除订阅后不再生效。到期的启用订阅会在打开界面时自动同步，也可点「立即同步」。
