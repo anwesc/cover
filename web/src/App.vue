@@ -182,6 +182,14 @@ const visibleClients = computed(() =>
       .sort(([a], [b]) => agentOrder(a) - agentOrder(b)),
   ) as Record<string, string>,
 );
+const agentVisibilityRef = ref<HTMLDetailsElement>();
+function closeAgentVisibilityOnOutside(event: PointerEvent) {
+  const menu = agentVisibilityRef.value;
+  if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+}
+function closeAgentVisibilityOnEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && agentVisibilityRef.value?.open) agentVisibilityRef.value.open = false;
+}
 function saveHiddenAgents() {
   try {
     localStorage.setItem(AGENT_VISIBILITY_KEY, JSON.stringify(hiddenAgents.value));
@@ -399,6 +407,8 @@ if (desktop) {
 }
 onMounted(() => {
   window.addEventListener('pointerdown', closeProtocolMenuOnOutside);
+  window.addEventListener('pointerdown', closeAgentVisibilityOnOutside);
+  window.addEventListener('keydown', closeAgentVisibilityOnEscape);
   void poll();
   void syncSubscriptions();
   subscriptionTimer = window.setInterval(() => void syncSubscriptions(), 60 * 60 * 1000);
@@ -410,6 +420,8 @@ onMounted(() => {
 });
 onUnmounted(() => {
   window.removeEventListener('pointerdown', closeProtocolMenuOnOutside);
+  window.removeEventListener('pointerdown', closeAgentVisibilityOnOutside);
+  window.removeEventListener('keydown', closeAgentVisibilityOnEscape);
   clearTimeout(pollTimer);
   clearTimeout(toastTimer);
   clearInterval(updateTimer);
@@ -985,7 +997,7 @@ watch(page, () => window.scrollTo(0, 0));
             <button type="button" role="tab" :aria-selected="agentView === 'all'" :class="{ active: agentView === 'all' }" @click="agentView = 'all'">全部代理 <small>{{ state.proxies.length }}</small></button>
             <button v-for="(label, id) in visibleClients" :key="id" type="button" role="tab" :aria-selected="agentView === id" :class="{ active: agentView === id }" @click="agentView = id">{{ label }} <small>{{ boundProxies(id).length }}</small></button>
           </div>
-          <details class="agent-visibility">
+          <details ref="agentVisibilityRef" class="agent-visibility">
             <summary title="自定义显示的 Agent 分组"><Settings2 />显示</summary>
             <div class="agent-visibility-menu">
               <strong>显示 Agent 分组</strong>
