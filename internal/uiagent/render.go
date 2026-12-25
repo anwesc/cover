@@ -38,18 +38,14 @@ func (b Binding) envName() string {
 }
 
 func (b Binding) render(i int, old []byte) ([]byte, error) {
-	switch b.Agent {
+	switch agentFamily(b.Agent) {
 	case "codex":
 		return b.toml(old)
 	case "vscode-copilot":
 		return b.vscodeChat(old)
 	case "dsh":
 		if i == 1 {
-			env := b.envName()
-			if bytes.Contains(old, []byte(env+"=")) {
-				return nil, errMalformed
-			}
-			return []byte(string(old) + env + "=" + b.Token + "\n"), nil
+			return b.dshEnv(old)
 		}
 		if bytes.Contains(old, []byte(b.nodeID())) {
 			return nil, errMalformed
@@ -75,6 +71,9 @@ func (b Binding) render(i int, old []byte) ([]byte, error) {
 			return nil, errMalformed
 		}
 		return yaml.Marshal(append(rows, node))
+	}
+	if b.Agent == "dsh-env" {
+		return b.dshEnv(old)
 	}
 	doc := object{}
 	if len(bytes.TrimSpace(old)) > 0 {
@@ -248,4 +247,12 @@ func disableRequestCompression(text string) (string, error) {
 		lines = append(lines[:header+1], append([]string{"enable_request_compression = false"}, lines[header+1:]...)...)
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+func (b Binding) dshEnv(old []byte) ([]byte, error) {
+	env := b.envName()
+	if bytes.Contains(old, []byte(env+"=")) {
+		return nil, errMalformed
+	}
+	return []byte(string(old) + env + "=" + b.Token + "\n"), nil
 }

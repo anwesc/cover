@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	agent "github.com/DavidCarliez/cover/internal/uiagent"
@@ -97,10 +98,64 @@ func (m *Manager) runAgentBindings(action, agentName string, bindings []agent.Bi
 		}
 		return agent.RunBindingsForProfile(m.dir, action, agentName, m.dshProfile(), bindings)
 	}
-	if force {
-		return agent.RunBindingsForce(m.dir, action, agentName, bindings)
+	if dshProfileAgent(agentName) && len(agent.ActiveBindings(m.dir)["dsh"]) > 0 {
+		return "", errors.New("还有旧版共享 profile 的 DeepSeek Harness 接入；请先解除旧版接入，再按 Desktop/Web 分别接入")
 	}
-	return agent.RunBindings(m.dir, action, agentName, bindings)
+	var msg string
+	var err error
+	if force {
+		msg, err = agent.RunBindingsForce(m.dir, action, agentName, bindings)
+	} else {
+		msg, err = agent.RunBindings(m.dir, action, agentName, bindings)
+	}
+	if err != nil || action == "preview" || !dshProfileAgent(agentName) {
+		return msg, err
+	}
+	if err := m.syncDSHEnv(force); err != nil {
+		return msg, fmt.Errorf("DSH profile 已写入，但共享 .env 更新失败: %w", err)
+	}
+	return msg, nil
+}
+
+func dshProfileAgent(agentName string) bool {
+	return strings.HasPrefix(agentName, "dsh-") && agentName != "dsh-env"
+}
+
+// syncDSHEnv rebuilds the shared DSH .env from its pre-Cover baseline using
+// every active per-profile DSH binding. Per-profile cordis snapshots therefore
+// stay independent without one unbind wiping another profile's token.
+func (m *Manager) syncDSHEnv(force bool) error {
+	active := agent.ActiveBindings(m.dir)
+	seen := map[string]bool{}
+	ids := []string{}
+	for name, list := range active {
+		if !dshProfileAgent(name) {
+			continue
+		}
+		for _, id := range list {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		if !agent.HasAgentState(m.dir, "dsh-env") {
+			return nil
+		}
+		_, err := agent.RunBindings(m.dir, "restore", "dsh-env", nil)
+		return err
+	}
+	bindings, err := m.bindingsFor("dsh-env", ids)
+	if err != nil {
+		return err
+	}
+	if force {
+		_, err = agent.RunBindingsForce(m.dir, "apply", "dsh-env", bindings)
+	} else {
+		_, err = agent.RunBindings(m.dir, "apply", "dsh-env", bindings)
+	}
+	return err
 }
 
 func (m *Manager) dshProfile() string {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
+import { computed, reactive, ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import {
   ShieldCheck,
   Network,
@@ -110,13 +110,22 @@ const sessionOnly = computed({
     if (provider.value) provider.value.persist = !value
   },
 })
-const clients: Record<string, string> = {
+const clients = reactive<Record<string, string>>({
   codex: 'Codex',
   claude: 'Claude Code',
-  dsh: 'DeepSeek Harness',
   copilot: 'Copilot CLI',
   'vscode-copilot': 'VS Code Copilot Chat',
-};
+});
+function dshProfileLabel(profile: string) {
+  return profile === 'desktop' ? 'DSH Desktop' : profile === 'web' ? 'DSH Web' : `DSH · ${profile}`;
+}
+function syncAgentClients(profiles: string[], legacyDSH: boolean) {
+  for (const id of Object.keys(clients)) {
+    if (id.startsWith('dsh-') || id === 'dsh') delete clients[id];
+  }
+  for (const profile of profiles) clients['dsh-' + profile] = dshProfileLabel(profile);
+  if (legacyDSH) clients.dsh = 'DeepSeek Harness（旧绑定）';
+}
 const source = (p: ProxyConfig) =>
   state.value.providers.find((s) => s.id === p.provider);
 const providerEndpoints = (s?: Provider): ProviderEndpoint[] => {
@@ -147,12 +156,50 @@ const boundAgents = (p: ProxyConfig) => Object.keys(clients).filter((id) => isBo
 const clientChoices = ref<Record<string, string>>({});
 const clientMessages = ref<Record<string, string>>({});
 const agentView = ref('all');
-const dshProfileOptions = computed(() => {
-  const names = [...(state.value.dshProfiles || [])];
-  const current = state.value.dshBoundProfile || state.value.dshProfile;
-  if (current && !names.includes(current)) names.unshift(current);
-  return names;
-});
+const AGENT_VISIBILITY_KEY = 'cover-agent-visibility';
+function readHiddenAgents(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(AGENT_VISIBILITY_KEY) || '[]');
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+const hiddenAgents = ref<string[]>(readHiddenAgents());
+function agentOrder(id: string) {
+  if (id === 'codex') return 1;
+  if (id === 'claude') return 2;
+  if (id.startsWith('dsh-')) return 3;
+  if (id === 'dsh') return 4;
+  if (id === 'copilot') return 5;
+  if (id === 'vscode-copilot') return 6;
+  return 9;
+}
+const visibleClients = computed(() =>
+  Object.fromEntries(
+    Object.entries(clients)
+      .filter(([id]) => !hiddenAgents.value.includes(id))
+      .sort(([a], [b]) => agentOrder(a) - agentOrder(b)),
+  ) as Record<string, string>,
+);
+function saveHiddenAgents() {
+  try {
+    localStorage.setItem(AGENT_VISIBILITY_KEY, JSON.stringify(hiddenAgents.value));
+  } catch {
+    // Local storage may be unavailable in a restricted webview; the toggle still works for this session.
+  }
+}
+function toggleAgentVisibility(id: string) {
+  hiddenAgents.value = hiddenAgents.value.includes(id)
+    ? hiddenAgents.value.filter((x) => x !== id)
+    : [...hiddenAgents.value, id];
+  if (hiddenAgents.value.includes(id) && agentView.value === id) agentView.value = 'all';
+  saveHiddenAgents();
+}
+function showAllAgents() {
+  hiddenAgents.value = [];
+  saveHiddenAgents();
+}
 function compatibleProxies(agent: string) {
   return state.value.proxies.filter((p) => compatibleFor(p).includes(agent));
 }
@@ -164,8 +211,24 @@ const agentDescriptions: Record<string, string> = {
   claude: '使用 Anthropic Messages API。单槽：同一时间只指向一个代理，接入另一个会切换。',
   copilot: '可同时接入多个 Cover 代理，在客户端侧按模型切换；同一代理也可共享给其他客户端。',
   'vscode-copilot': '写入 VS Code 的 chatLanguageModels.json，可同时接入多个代理；在 Copilot Chat 模型选择器中选择 Cover 模型，必要时重新加载窗口。',
-  dsh: '可同时使用多个 Cover 节点；每个节点有独立的模型名和本地令牌。',
 };
+function agentDescription(agent: string) {
+  if (agent.startsWith('dsh-')) return `DeepSeek Harness 的 ${agent.slice(4)} profile：可同时使用多个 Cover 节点；各 profile 独立绑定。`;
+  if (agent === 'dsh') return '旧版共享 profile 的 DeepSeek Harness 接入。解除后可按 Desktop / Web 分别接入。';
+  return agentDescriptions[agent] || '';
+}
+function agentDetected(agent: string) {
+  return agent.startsWith('dsh-') || agent === 'dsh' ? !!state.value.agents.dsh : !!state.value.agents[agent];
+}
+function agentDetectText(agent: string) {
+  if (agentDetected(agent)) return '已检测到客户端';
+  if (agent === 'vscode-copilot') return '未检测到 VS Code 用户目录';
+  if (agent.startsWith('dsh-') || agent === 'dsh') return '未在 PATH 检测到 dsh';
+  return '未在 PATH 检测到命令行';
+}
+function canLaunch(agent: string) {
+  return agent !== 'vscode-copilot' && !agent.startsWith('dsh-');
+}
 function compatibleFor(p: ProxyConfig) {
   const ep = proxyEndpoint(p);
   return Object.keys(clients).filter((id) =>
@@ -697,19 +760,6 @@ function proxyProtocolChanged() {
   const q = proxy.value!;
   q.model = proxyEndpoint(q)?.models[0] || '';
 }
-function setDSHProfile(event: Event) {
-  const select = event.target as HTMLSelectElement;
-  const profile = select.value;
-  run(async () => {
-    try {
-      await api('dshProfile', { profile });
-      await refresh();
-      notice('DSH profile 已切换为 ' + profile);
-    } finally {
-      select.value = state.value.dshBoundProfile || state.value.dshProfile;
-    }
-  });
-}
 function clientAction(p: ProxyConfig, action: string, agent?: string) {
   const client = agent || selectedAgent(p);
   if (!client) return;
@@ -928,9 +978,22 @@ watch(page, () => window.scrollTo(0, 0));
             >
           </div>
         </section>
-        <div v-if="state.proxies.length" class="agent-tabs" role="tablist" aria-label="按客户端查看">
-          <button type="button" role="tab" :aria-selected="agentView === 'all'" :class="{ active: agentView === 'all' }" @click="agentView = 'all'">全部代理 <small>{{ state.proxies.length }}</small></button>
-          <button v-for="(label, id) in clients" :key="id" type="button" role="tab" :aria-selected="agentView === id" :class="{ active: agentView === id }" @click="agentView = id">{{ label }} <small>{{ boundProxies(id).length }}</small></button>
+        <div v-if="state.proxies.length" class="agent-tabs-row">
+          <div class="agent-tabs" role="tablist" aria-label="按客户端查看">
+            <button type="button" role="tab" :aria-selected="agentView === 'all'" :class="{ active: agentView === 'all' }" @click="agentView = 'all'">全部代理 <small>{{ state.proxies.length }}</small></button>
+            <button v-for="(label, id) in visibleClients" :key="id" type="button" role="tab" :aria-selected="agentView === id" :class="{ active: agentView === id }" @click="agentView = id">{{ label }} <small>{{ boundProxies(id).length }}</small></button>
+          </div>
+          <details class="agent-visibility">
+            <summary title="自定义显示的 Agent 分组"><Settings2 />显示</summary>
+            <div class="agent-visibility-menu">
+              <strong>显示 Agent 分组</strong>
+              <label v-for="(label, id) in clients" :key="id">
+                <input type="checkbox" :checked="!hiddenAgents.includes(id)" @change="toggleAgentVisibility(id)" />
+                <span>{{ label }}</span>
+              </label>
+              <button v-if="hiddenAgents.length" type="button" class="agent-visibility-all" @click="showAllAgents">全部显示</button>
+            </div>
+          </details>
         </div>
         <template v-if="agentView === 'all'">
         <article class="empty" v-if="!state.proxies.length">
@@ -1087,27 +1150,10 @@ watch(page, () => window.scrollTo(0, 0));
                   <h2>{{ clients[agentView] }}</h2>
                   <span class="tag">{{ singleSlot(agentView) ? '单槽' : '多槽' }}</span>
                 </div>
-                <p class="entity-note">{{ agentDescriptions[agentView] }}</p>
+                <p class="entity-note">{{ agentDescription(agentView) }}</p>
               </div>
-              <span class="badge" :class="{ ok: !!state.agents[agentView] }">{{ state.agents[agentView] ? '已检测到客户端' : agentView === 'vscode-copilot' ? '未检测到 VS Code 用户目录' : '未在 PATH 检测到命令行' }}</span>
+              <span class="badge" :class="{ ok: agentDetected(agentView) }">{{ agentDetectText(agentView) }}</span>
             </header>
-            <div v-if="agentView === 'dsh'" class="agent-dsh-profile">
-              <label for="dsh-profile">DSH profile</label>
-              <select
-                id="dsh-profile"
-                :value="state.dshBoundProfile || state.dshProfile"
-                :disabled="busy || boundProxies('dsh').length > 0"
-                @change="setDSHProfile"
-              >
-                <option v-for="name in dshProfileOptions" :key="name" :value="name">{{ name }}</option>
-              </select>
-              <small v-if="boundProxies('dsh').length">
-                已接入 {{ state.dshBoundProfile || state.dshProfile }}；解除接入后可切换 profile。
-              </small>
-              <small v-else>
-                接入时写入所选 profile；桌面应用通常是 <code>desktop</code>，<code>dsh web</code> 使用 <code>web</code>。
-              </small>
-            </div>
             <div class="agent-section-head">
               <h3>当前接入</h3>
               <small>{{ boundProxies(agentView).length }} 个</small>
@@ -1130,7 +1176,7 @@ watch(page, () => window.scrollTo(0, 0));
                   </div>
                   <div class="client-actions">
                     <button type="button" @click="clientAction(p, 'preview', agentView)"><Eye />预览配置</button>
-                    <button v-if="agentView !== 'vscode-copilot'" type="button" :disabled="!status(p)?.running" @click="clientAction(p, 'launch', agentView)"><Play />启动客户端</button>
+                    <button v-if="canLaunch(agentView)" type="button" :disabled="!status(p)?.running" @click="clientAction(p, 'launch', agentView)"><Play />启动客户端</button>
                     <button type="button" @click="unbindClient(agentView, p)"><X />解除接入</button>
                   </div>
                 </div>

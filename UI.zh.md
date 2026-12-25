@@ -9,16 +9,16 @@ Windows x64 双击 `cover-desktop.exe`，需 WebView2 Runtime。Linux x64 需要
 
 托盘可操作单个或全部代理、复制本地地址、启动兼容客户端。修改供应商或模型需先停止代理；已绑定客户端的代理需先解除接入才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置。新代理默认勾选「随 Cover 启动」；旧版升级时会一次性把已有代理设为随 Cover 启动，之后可在代理编辑里取消。默认将 API Key 保存到系统凭据库；勾选「仅本次会话生效」时不落盘，重启后需重新输入密钥。
 
-DSH 页签顶部的 Profile 下拉用于选择接入目标 profile（如 desktop / web）。 DSH 要接收图片：先解除接入并停止代理，编辑代理取消「严格模式 · 阻断可识别的内联图片等媒体」，保存并启动后重新接入；Cover 会给 DSH 模型写入 `input: [text, image]`。上游模型本身也必须支持图片输入。 自定义代理会把调用方（Agent/SDK）的 `User-Agent` 原样转发给上游，其他 Cookie、X-Forwarded-For、X-Secret 等非必要请求头仍不会透传。
+DSH 按 profile 分为独立的 Agent 分组：`DSH Desktop` 对应 `desktop`，`DSH Web` 对应 `web`（其他 profile 显示为 `DSH · <profile>`）。同一代理可分别接入 Desktop 和 Web，互不覆盖。Cover 会在共享的 `~/.dsh/.env` 中统一维护所有已接入 profile 的本地令牌：解除一个 profile 不会擦掉另一个 profile 的令牌，全部解除后恢复原始 `.env`。旧版共享 `dsh` 的接入会显示为「DeepSeek Harness（旧绑定）」，解除后即可按 Desktop / Web 重新接入。DSH 要接收图片：先解除接入并停止代理，编辑代理取消「严格模式 · 阻断可识别的内联图片等媒体」，保存并启动后重新接入；Cover 会给 DSH 模型写入 `input: [text, image]`。上游模型本身也必须支持图片输入。 自定义代理会把调用方（Agent/SDK）的 `User-Agent` 原样转发给上游，其他 Cookie、X-Forwarded-For、X-Secret 等非必要请求头仍不会透传。
 
 Copilot CLI 的模型条目会写 `name` 显示名（`Cover · 代理名 · 模型名`），重启 CLI 后在 `/model` 的 "Local and self-hosted" 分组或按名称搜索即可；也可用 `copilot --model <provider>/<model>`。VS Code 的 Copilot Chat 模型选择器不读取 `~/.copilot/providers.json`。
 
 VS Code Copilot Chat 使用独立文件 `chatLanguageModels.json`（Windows：`%APPDATA%\Code\User\chatLanguageModels.json`，可用 `COVER_VSCODE_USER_DIR` 覆盖用户目录）。接入会追加 `vendor: customendpoint` 的 provider group，模型名是 `Cover · 代理名 · 模型名`。为避免依赖 VS Code SecretStorage，本地令牌写在模型的 `requestHeaders` 中（`X-Cover-Token`），并随文件以 0600 权限保存；不会写 `apiKey`。接入后在 Copilot Chat 的模型选择器中选择，必要时重新加载 VS Code 窗口。token 上限默认 128000 输入 / 16000 输出；若原文件有同 id 模型，会沿用其上下文窗口与最大输出。Claude Code 写入 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 和 `model`；`/model` 的自动发现默认关闭且只收含 `claude`/`anthropic` 的 ID，`deepseek-flash` 不会出现在自动列表里，但会作为新会话默认模型；手动切换用 `/model deepseek-flash` 或 `claude --model deepseek-flash`。
 
-桌面端通过事件即时同步托盘操作后的界面状态。代理页顶部提供「全部代理 / Codex / Claude Code / Copilot CLI / DSH」页签：全部代理页负责启动、停止和编辑；Agent 页列出该客户端当前绑定的代理，以及可接入的兼容代理，并提供预览、接入、解除、启动和恢复原始配置。
+桌面端通过事件即时同步托盘操作后的界面状态。代理页顶部是「全部代理」和 Agent 分组页签（Codex / Claude Code / DSH Desktop / DSH Web / Copilot CLI / VS Code Copilot Chat），单行横向滚动、不再换行。右侧「显示」菜单可以勾选要显示的 Agent 分组（保存在当前浏览器 / WebView 的 localStorage）。全部代理页负责启动、停止和编辑；Agent 页列出该客户端当前绑定的代理，以及可接入的兼容代理，并提供预览、接入、解除、启动和恢复原始配置。
 
 - Codex / Claude Code 是单槽：同时只指向一个代理，接入另一个会切换；旧代理仍可被其他客户端使用。
-- Copilot / DSH 是多槽：同一代理可被多个兼容客户端同时接入，一个客户端也可以有多个 Cover 代理。
+- Copilot CLI / VS Code Copilot Chat / DSH Desktop / DSH Web 是多槽：同一代理可被多个兼容客户端同时接入，一个客户端也可以有多个 Cover 代理；DSH 的 Desktop 和 Web 是各自独立的绑定，不再共享一个 profile 下拉。
 - 已绑定客户端的代理需先解除接入，才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置再删除。外部修改配置文件后再写入/还原会提示冲突，不会覆盖；确认后可选择强制恢复/重新接入，Cover 会先把被修改的当前配置另存到 `agent-backups/conflicts/`，再从原始基线重建。
 - 如果上游是 LiteLLM 路由 DeepSeek 等不支持 Responses `text.verbosity` 的服务，在「Codex」页签的代理卡上勾选「移除 Responses 的 `text.verbosity`」，立即生效，不必先解除或停止代理；`text.format` 等其它字段仍会保留。该开关实际存在代理上，会影响这个代理的所有 Responses 请求（因为限制来自上游，而代理可能被多个客户端共享）。
 
@@ -44,7 +44,7 @@ Cover 默认带有「Codex · 账号登录」和「Claude Code · 账号登录�
 1. 在供应商中选择官方透传（仅 OpenAI Responses 或 Anthropic Messages），或填写自己的 API 地址、协议和密钥。一个供应商可以添加多个协议能力（可各自保存地址与模型）；点「添加协议」会列出尚未添加的协议，选择后加入。每个代理只选择其中一个协议。若多个协议共用同一地址，可勾选「所有协议使用同一 API 地址」只填一次。此时模型区会出现「所有协议共用模型列表」勾选项并默认勾选；勾选后获取模型或手动增删都会同步到所有协议，取消则模型按协议分别配置。OpenAI 兼容地址一般含 `/v1`，Anthropic 通常使用域名根路径。仅本机允许 HTTP。获取模型仅查询一页，失败可手填模型 ID，不代表模型支持工具和流式。模型列表可手动添加多个 ID，获取结果会合并去重；不需要的模型可逐项点 × 删除。保存供应商时，每个有模型（或使用账号透传）的协议都会各创建一个同源、默认随 Cover 启动的代理，同协议已有代理则不重复；升级后首次打开会为已有代理的旧多协议供应商一次性补齐缺失协议，之后删除的代理不会自动复活。多协议默认代理的名称带协议后缀。已有安装会为仍存在的两个默认账号供应商各补一次代理。
 2. 新建代理并选择独立端口和模型。自定义模式固定上游模型，客户端使用独立本地令牌。默认将密钥保存到系统凭据库（Windows 凭据管理器或 Linux Secret Service）；勾选「仅本次会话生效」则只在当前运行期间保留。
 3. 编辑全局词库、订阅词库或单个代理专属词库。JSON、CSV 保留规则属性，TXT 用于普通词。全局更新与订阅更新对新请求生效；专属规则与供应商编辑需先解除客户端接入并停止关联代理。严格模式阻止部分可识别的媒体字段，不做 OCR 或二进制内容分析，也不检查绕过代理的流量。
-4. 启动代理，打开客户端配置，先预览再写入。Codex 需要 Responses，Claude Code 需要 Messages；DSH 和 Copilot CLI 需选择 Cover 模型。DSH 页签顶部的 Profile 下拉会列出现有 profile（如 desktop / web），接入按所选 profile 写入，无需设置环境变量；已接入时先解除接入才能切换。未选择时仍沿用 DSH_PROFILE，未设置则为 web。关闭冲突的客户端再写入，重启客户端验证。Codex 和 Claude 可沿用账号登录，Copilot 与 DSH 使用各自支持的配置方式；仅支持未压缩 HTTP JSON 和 SSE，不转换协议。
+4. 启动代理，打开客户端配置，先预览再写入。Codex 需要 Responses，Claude Code 需要 Messages；DSH 和 Copilot CLI 需选择 Cover 模型。DSH 按 Agent 页顶部的 `DSH Desktop`、`DSH Web` 等分组分别接入对应的 profile，无需设置环境变量；它们可以同时绑定同一代理。关闭冲突的客户端再写入，重启客户端验证。Codex 和 Claude 可沿用账号登录，Copilot 与 DSH 使用各自支持的配置方式；仅支持未压缩 HTTP JSON 和 SSE，不转换协议。
 5. 切换或删除代理前先解除客户端接入并停止代理。恢复检测到外部修改会停止，需人工核对备份。独立启动依赖 PATH 中的可执行文件，不支持 Windows 批处理启动器；原生模式可能需重新登录。
 
 管理数据默认保存在共享配置目录 `cover-ui`：Windows 使用 `%USERPROFILE%\.config\cover-ui`，Linux 默认使用 `$XDG_CONFIG_HOME/cover-ui`（通常为 `~/.config/cover-ui`）。升级后会先把旧的 Windows `%APPDATA%\cover-ui` 自动迁移到新位置；若新目录已有数据则不覆盖。目录包含本地令牌、词库及可能包含原凭据的客户端备份，务必限制目录权限，不要提交或分享。代理统计为当前运行实例累计值，重启清零。

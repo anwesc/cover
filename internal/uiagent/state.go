@@ -69,7 +69,11 @@ func ActiveBindings(dir string) map[string][]string {
 	lock.Lock()
 	defer lock.Unlock()
 	out := map[string][]string{}
-	for _, agent := range []string{"codex", "claude", "copilot", "vscode-copilot", "dsh"} {
+	agents := []string{"codex", "claude", "copilot", "vscode-copilot", "dsh"}
+	for _, profile := range DSHProfiles() {
+		agents = append(agents, dshProfileAgent(profile))
+	}
+	for _, agent := range agents {
 		st, exists, err := readAgentState(statePath(dir, agent))
 		if err != nil || !exists {
 			continue
@@ -88,4 +92,12 @@ func ActiveBindings(dir string) map[string][]string {
 // SingleSlot reports whether a client can point at only one program at once.
 func SingleSlot(agent string) bool {
 	return agent == "codex" || agent == "claude"
+}
+
+// HasAgentState reports whether a backup exists for an internal binding.
+func HasAgentState(dir, agent string) bool {
+	lock.Lock()
+	defer lock.Unlock()
+	_, exists, err := readAgentState(statePath(dir, agent))
+	return err == nil && exists
 }

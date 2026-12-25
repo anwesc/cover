@@ -93,3 +93,79 @@ func TestDSHBindingImageInputFollowsStrict(t *testing.T) {
 		t.Fatalf("media-allowed proxy did not map to DSH image input: %v %#v", err, b)
 	}
 }
+
+func TestDSHProfilesBindIndependently(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "dsh-home")
+	desktop := filepath.Join(home, "profiles", "desktop", "cordis.patch.yml")
+	web := filepath.Join(home, "profiles", "web", "cordis.patch.yml")
+	for _, name := range []string{"desktop", "web"} {
+		if err := os.MkdirAll(filepath.Join(home, "profiles", name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	originalDesktop, originalWeb := "- id: desktop-existing\n", "- id: web-existing\n"
+	for path, data := range map[string]string{desktop: originalDesktop, web: originalWeb} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envPath := filepath.Join(home, ".env")
+	originalEnv := "KEEP=1\n"
+	if err := os.WriteFile(envPath, []byte(originalEnv), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DSH_HOME", home)
+	t.Setenv("DSH_PROFILE", "")
+	m, err := Open(filepath.Join(root, "manager"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	do := func(q request) {
+		t.Helper()
+		if _, err := m.execute(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := provider.Provider{ID: "company", Name: "Company", Protocol: "messages", URL: "https://example.invalid", Models: []string{"model-one"}}
+	do(request{Action: "provider", Provider: v, Key: "ephemeral-test"})
+	p := proxyForTest(t, m, v.ID)
+	do(request{Action: "start", ID: p.ID})
+	do(request{Action: "apply", ID: p.ID, Agent: "dsh-desktop"})
+	if data, _ := os.ReadFile(desktop); !strings.Contains(string(data), p.Model) {
+		t.Fatal("desktop profile was not bound")
+	}
+	if data, _ := os.ReadFile(web); string(data) != originalWeb {
+		t.Fatal("desktop binding changed web profile")
+	}
+	do(request{Action: "apply", ID: p.ID, Agent: "dsh-web"})
+	if data, _ := os.ReadFile(web); !strings.Contains(string(data), p.Model) {
+		t.Fatal("web profile was not bound")
+	}
+	env, _ := os.ReadFile(envPath)
+	if strings.Count(string(env), "COVER_DSH_LOCAL_KEY_") != 1 {
+		t.Fatalf("shared env token count = %s", env)
+	}
+	clients := m.state()["clients"].(map[string][]string)
+	if !slices.Equal(clients["dsh-desktop"], []string{p.ID}) || !slices.Equal(clients["dsh-web"], []string{p.ID}) {
+		t.Fatalf("independent active clients = %v", clients)
+	}
+	do(request{Action: "unbind", ID: p.ID, Agent: "dsh-desktop"})
+	if data, _ := os.ReadFile(desktop); string(data) != originalDesktop {
+		t.Fatal("desktop profile was not restored")
+	}
+	if data, _ := os.ReadFile(web); !strings.Contains(string(data), p.Model) {
+		t.Fatal("unbinding desktop wiped web binding")
+	}
+	if data, _ := os.ReadFile(envPath); !strings.Contains(string(data), "COVER_DSH_LOCAL_KEY_") {
+		t.Fatal("unbinding desktop wiped shared DSH token")
+	}
+	do(request{Action: "unbind", ID: p.ID, Agent: "dsh-web"})
+	if data, _ := os.ReadFile(web); string(data) != originalWeb {
+		t.Fatal("web profile was not restored")
+	}
+	if data, _ := os.ReadFile(envPath); string(data) != originalEnv {
+		t.Fatalf("original DSH .env was not restored: %s", data)
+	}
+}

@@ -65,6 +65,9 @@ func pathsFor(agent, dshProfile string) ([]string, error) {
 		}
 		return filepath.Join(home, sub)
 	}
+	if profile, ok := dshAgentProfile(agent); ok {
+		return []string{filepath.Join(root("DSH_HOME", ".dsh"), "profiles", profile, "cordis.patch.yml")}, nil
+	}
 	switch agent {
 	case "codex":
 		return []string{filepath.Join(root("CODEX_HOME", ".codex"), "config.toml")}, nil
@@ -78,6 +81,8 @@ func pathsFor(agent, dshProfile string) ([]string, error) {
 			return nil, err
 		}
 		return []string{filepath.Join(dir, "chatLanguageModels.json")}, nil
+	case "dsh-env":
+		return []string{filepath.Join(root("DSH_HOME", ".dsh"), ".env")}, nil
 	case "dsh":
 		h := root("DSH_HOME", ".dsh")
 		profile := dshProfile
@@ -93,6 +98,29 @@ func pathsFor(agent, dshProfile string) ([]string, error) {
 		return []string{filepath.Join(h, "profiles", profile, "cordis.patch.yml"), filepath.Join(h, ".env")}, nil
 	}
 	return nil, errors.New("未知客户端")
+}
+
+// dshProfileAgent is the per-profile DSH binding id. Desktop and web keep
+// independent snapshots for cordis.patch.yml; the shared .env is handled by
+// the internal dsh-env state instead.
+func dshProfileAgent(profile string) string { return "dsh-" + profile }
+
+func dshAgentProfile(agent string) (string, bool) {
+	if agent == "dsh-env" {
+		return "", false
+	}
+	profile, ok := strings.CutPrefix(agent, "dsh-")
+	if !ok || !validDSHProfile.MatchString(profile) {
+		return "", false
+	}
+	return profile, true
+}
+
+func agentFamily(agent string) string {
+	if _, ok := dshAgentProfile(agent); ok {
+		return "dsh"
+	}
+	return agent
 }
 
 // DSHDefaultProfile is the profile chosen when no explicit selection exists.
