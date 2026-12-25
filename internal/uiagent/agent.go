@@ -375,9 +375,9 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 			msg = fmt.Sprintf(`%s → %s (%s)；模型 %s；%s
 %s`, b.Agent, b.url(), b.Protocol, b.Model, auth, strings.Join(targets, `
 `))
-			if b.Agent == "dsh" {
+			if agentFamily(b.Agent) == "dsh" {
 				msg += `
-目标 profile 新增 Cover 提供商；重启后手动选择 Cover 模型`
+DeepSeek Harness 的 profile 新增 Cover 提供商；重启 DeepSeek Harness 客户端后在模型选择器选择 Cover 模型`
 			}
 			if b.Agent == "copilot" {
 				msg += `
@@ -404,6 +404,10 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 			if agentName == "vscode-copilot" {
 				msg += `
 重新加载 VS Code 窗口后，在 Copilot Chat 的模型选择器中选择对应 Cover 模型`
+			}
+			if agentFamily(agentName) == "dsh" {
+				msg += `
+重启 DeepSeek Harness 客户端后在模型选择器选择对应 Cover 模型`
 			}
 		}
 		if action == "preview" {

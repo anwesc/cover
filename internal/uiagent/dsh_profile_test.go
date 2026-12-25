@@ -76,3 +76,15 @@ func TestDSHImageInput(t *testing.T) {
 		t.Fatalf("image model input missing: %v %s", err, data)
 	}
 }
+
+func TestDSHProfileSuccessMentionsRestart(t *testing.T) {
+	t.Setenv("DSH_HOME", filepath.Join(t.TempDir(), "dsh"))
+	b := Binding{Agent: "dsh-desktop", ID: "restart-hint", Name: "Cover", Model: "deepseek-flash", Protocol: "messages", Token: "cover_local_restart", Port: 8897}
+	msg, err := RunBindings(t.TempDir(), "apply", "dsh-desktop", []Binding{b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "重启 DeepSeek Harness 客户端后") {
+		t.Fatalf("missing DSH restart hint: %q", msg)
+	}
+}
