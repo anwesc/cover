@@ -111,7 +111,12 @@ func (b Binding) render(i int, old []byte) ([]byte, error) {
 		case "chat":
 			provider["wireApi"] = "completions"
 		}
-		for key, value := range map[string]object{"providers": provider, "models": {"id": b.Model, "provider": providerName}} {
+		label := "Cover"
+		if b.Name != "" {
+			label += " · " + b.Name
+		}
+		label += " · " + b.Model
+		for key, value := range map[string]object{"providers": provider, "models": {"id": b.Model, "provider": providerName, "name": label}} {
 			rows, ok := doc[key].([]any)
 			if !ok && doc[key] != nil {
 				return nil, errMalformed

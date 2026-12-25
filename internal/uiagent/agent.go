@@ -347,7 +347,8 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 			}
 			if b.Agent == "copilot" {
 				msg += `
-重启后选择 ` + b.providerName() + `/` + b.Model
+重启 Copilot CLI 后在 /model 的 "Local and self-hosted" 分组选择 ` + b.providerName() + `/` + b.Model + `
+或直接运行：copilot --model ` + b.providerName() + `/` + b.Model
 			}
 		} else {
 			parts := make([]string, 0, len(bindings))
@@ -359,7 +360,7 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 `))
 			if agentName == "copilot" {
 				msg += `
-重启后在模型列表选择对应 Cover 模型`
+重启 Copilot CLI 后在 /model 的 "Local and self-hosted" 分组选择对应 Cover 模型`
 			}
 		}
 		if action == "preview" {

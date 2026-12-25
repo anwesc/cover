@@ -1,6 +1,7 @@
 package uiagent
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -109,5 +110,46 @@ func TestProtocols(t *testing.T) {
 				t.Fatal("accepted upstream key")
 			}
 		}
+	}
+}
+
+func TestClaudeCustomModelSettings(t *testing.T) {
+	b := Binding{Agent: "claude", ID: "company", Name: "Company", Model: "deepseek-flash", Protocol: "messages", Token: "cover_local_claude", Port: 8897}
+	raw, err := b.render(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		t.Fatalf("invalid Claude settings: %s", raw)
+	}
+	env, ok := doc["env"].(map[string]any)
+	if !ok || env["ANTHROPIC_BASE_URL"] != b.url() || env["ANTHROPIC_AUTH_TOKEN"] != b.Token || env["ANTHROPIC_MODEL"] != b.Model || doc["model"] != b.Model {
+		t.Fatalf("Claude model settings missing: %s", raw)
+	}
+	if _, ok := env["ANTHROPIC_API_KEY"]; ok {
+		t.Fatal("Claude settings kept ANTHROPIC_API_KEY beside the local token")
+	}
+}
+
+func TestCopilotProviderModelHasDisplayName(t *testing.T) {
+	b := Binding{Agent: "copilot", ID: "company", Name: "litellm · Messages", Model: "deepseek-flash", Protocol: "messages", Token: "cover_local_copilot", Port: 8896}
+	raw, err := b.render(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Providers []struct{ Name, Type, BaseURL string } `json:"providers"`
+		Models    []struct{ ID, Provider, Name string }  `json:"models"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || len(doc.Providers) != 1 || len(doc.Models) != 1 {
+		t.Fatalf("invalid Copilot providers: %s", raw)
+	}
+	p, m := doc.Providers[0], doc.Models[0]
+	if p.Name != b.providerName() || p.Type != "anthropic" || p.BaseURL != b.url() || m.ID != b.Model || m.Provider != p.Name {
+		t.Fatalf("bad Copilot provider/model: %s", raw)
+	}
+	if m.Name != "Cover · litellm · Messages · deepseek-flash" {
+		t.Fatalf("Copilot display name = %q", m.Name)
 	}
 }
