@@ -37,6 +37,8 @@ type config struct {
 	Proxies       []Proxy             `json:"proxies"`
 	Rules         []proxy.Rule        `json:"rules"`
 	Subscriptions []RuleSubscription  `json:"subscriptions,omitempty"`
+	// DSHProfile selects the DSH profile for bindings; empty uses DSH_PROFILE then web.
+	DSHProfile string `json:"dshProfile,omitempty"`
 	// Random credential references, never upstream API keys.
 	Refs   map[string]string `json:"refs"`
 	Tokens map[string]string `json:"tokens"`

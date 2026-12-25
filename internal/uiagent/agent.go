@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type Binding struct {
 
 var lock sync.Mutex
 var validToken = regexp.MustCompile(`^cover_local_[a-zA-Z0-9_-]+$`)
+var validDSHProfile = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 var validModel = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]{0,255}$`)
 var apis = map[string]string{"messages": "anthropic-messages", "responses": "openai-responses", "chat": "openai-completions"}
 
@@ -47,7 +49,11 @@ func (b Binding) validate() error {
 	return nil
 }
 
-func paths(agent string) ([]string, error) {
+func paths(agent string) ([]string, error) { return pathsFor(agent, "") }
+
+// pathsFor resolves a client configuration path. dshProfile overrides DSH_PROFILE
+// for DSH; an empty value keeps the environment/default behaviour.
+func pathsFor(agent, dshProfile string) ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -67,16 +73,69 @@ func paths(agent string) ([]string, error) {
 		return []string{root("COPILOT_PROVIDERS_CONFIG", ".copilot/providers.json")}, nil
 	case "dsh":
 		h := root("DSH_HOME", ".dsh")
-		profile := os.Getenv("DSH_PROFILE")
+		profile := dshProfile
+		if profile == "" {
+			profile = os.Getenv("DSH_PROFILE")
+		}
 		if profile == "" {
 			profile = "web"
 		}
-		if !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(profile) {
+		if !validDSHProfile.MatchString(profile) {
 			return nil, errors.New("DSH profile 无效")
 		}
 		return []string{filepath.Join(h, "profiles", profile, "cordis.patch.yml"), filepath.Join(h, ".env")}, nil
 	}
 	return nil, errors.New("未知客户端")
+}
+
+// DSHDefaultProfile is the profile chosen when no explicit selection exists.
+func DSHDefaultProfile() string {
+	if profile := os.Getenv("DSH_PROFILE"); profile != "" {
+		return profile
+	}
+	return "web"
+}
+
+// DSHProfiles lists the available profile directories under DSH_HOME.
+func DSHProfiles() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	h := os.Getenv("DSH_HOME")
+	if h == "" {
+		h = filepath.Join(home, ".dsh")
+	}
+	entries, err := os.ReadDir(filepath.Join(h, "profiles"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		if entry.IsDir() && validDSHProfile.MatchString(entry.Name()) {
+			out = append(out, entry.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DSHBoundProfile returns the profile backing the active DSH binding, or "".
+func DSHBoundProfile(dir string) string {
+	st, exists, err := readAgentState(statePath(dir, "dsh"))
+	if err != nil || !exists {
+		return ""
+	}
+	for _, snap := range st.Snapshots {
+		if filepath.Base(snap.Path) != "cordis.patch.yml" {
+			continue
+		}
+		profile := filepath.Base(filepath.Dir(snap.Path))
+		if validDSHProfile.MatchString(profile) {
+			return profile
+		}
+	}
+	return ""
 }
 
 type snapshot struct {
@@ -144,23 +203,34 @@ func Run(dir, action string, b Binding) (string, error) {
 // from the first baseline on every change, so switching a Codex/Claude slot
 // cannot leave the previous binding behind. Copilot and DSH may hold several.
 func RunBindings(dir, action, agentName string, bindings []Binding) (string, error) {
-	return runBindings(dir, action, agentName, bindings, false)
+	return runBindings(dir, action, agentName, "", bindings, false)
 }
 
 // RunBindingsForce is the explicit conflict-recovery path. It preserves the
 // current files under agent-backups/conflicts before rendering from the original
 // baseline again, so external edits are saved but do not block recovery.
 func RunBindingsForce(dir, action, agentName string, bindings []Binding) (string, error) {
-	return runBindings(dir, action, agentName, bindings, true)
+	return runBindings(dir, action, agentName, "", bindings, true)
 }
 
-func runBindings(dir, action, agentName string, bindings []Binding, force bool) (string, error) {
+// RunBindingsForProfile is RunBindings with an explicit DSH profile. It lets the
+// UI bind to desktop/web without changing the process environment.
+func RunBindingsForProfile(dir, action, agentName, dshProfile string, bindings []Binding) (string, error) {
+	return runBindings(dir, action, agentName, dshProfile, bindings, false)
+}
+
+// RunBindingsForceForProfile is the conflict-recovery variant for DSH profiles.
+func RunBindingsForceForProfile(dir, action, agentName, dshProfile string, bindings []Binding) (string, error) {
+	return runBindings(dir, action, agentName, dshProfile, bindings, true)
+}
+
+func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, force bool) (string, error) {
 	lock.Lock()
 	defer lock.Unlock()
 	if action != "restore" && action != "preview" && action != "apply" {
 		return "", errors.New("未知操作")
 	}
-	targets, err := paths(agentName)
+	targets, err := pathsFor(agentName, dshProfile)
 	if err != nil {
 		return "", err
 	}

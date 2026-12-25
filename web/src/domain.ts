@@ -90,6 +90,9 @@ export type State = {
   status: Record<string, Status>
   agents: Record<string, string>
   clients: Record<string, string[]>
+  dshProfile: string
+  dshProfiles: string[]
+  dshBoundProfile: string
 }
 
 export function address(port: number, protocol?: Protocol) {

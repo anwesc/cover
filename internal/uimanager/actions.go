@@ -15,6 +15,7 @@ import (
 
 type request struct {
 	Action, ID, Key, Text, Agent, Protocol string
+	Profile                                string
 	Subscription                           RuleSubscription
 	Force                                  bool
 	DropVerbosity                          bool
@@ -43,7 +44,12 @@ func (m *Manager) state() result {
 			providers[j].Protocols = p.Endpoints()
 		}
 	}
-	return result{"providers": providers, "proxies": m.cfg.Proxies, "rules": m.cfg.Rules, "status": states, "agents": agent.Detect(), "clients": agent.ActiveBindings(m.dir), "subscriptions": m.cfg.Subscriptions}
+	dshProfile := m.dshProfile()
+	dshProfiles := agent.DSHProfiles()
+	if !slices.Contains(dshProfiles, dshProfile) {
+		dshProfiles = append(dshProfiles, dshProfile)
+	}
+	return result{"providers": providers, "proxies": m.cfg.Proxies, "rules": m.cfg.Rules, "status": states, "agents": agent.Detect(), "clients": agent.ActiveBindings(m.dir), "subscriptions": m.cfg.Subscriptions, "dshProfile": dshProfile, "dshProfiles": dshProfiles, "dshBoundProfile": agent.DSHBoundProfile(m.dir)}
 }
 
 // bindingFor turns a configured proxy into the reversible client binding passed
@@ -84,11 +90,36 @@ func (m *Manager) bindingsFor(agentName string, ids []string) ([]agent.Binding, 
 	return out, nil
 }
 
-func runAgentBindings(dir, action, agentName string, bindings []agent.Binding, force bool) (string, error) {
-	if force {
-		return agent.RunBindingsForce(dir, action, agentName, bindings)
+func (m *Manager) runAgentBindings(action, agentName string, bindings []agent.Binding, force bool) (string, error) {
+	if agentName == "dsh" {
+		if force {
+			return agent.RunBindingsForceForProfile(m.dir, action, agentName, m.dshProfile(), bindings)
+		}
+		return agent.RunBindingsForProfile(m.dir, action, agentName, m.dshProfile(), bindings)
 	}
-	return agent.RunBindings(dir, action, agentName, bindings)
+	if force {
+		return agent.RunBindingsForce(m.dir, action, agentName, bindings)
+	}
+	return agent.RunBindings(m.dir, action, agentName, bindings)
+}
+
+func (m *Manager) dshProfile() string {
+	if m.cfg.DSHProfile != "" {
+		return m.cfg.DSHProfile
+	}
+	return agent.DSHDefaultProfile()
+}
+
+func (m *Manager) setDSHProfile(profile string) error {
+	if !slices.Contains(agent.DSHProfiles(), profile) {
+		return errors.New("找不到该 DSH profile")
+	}
+	if len(agent.ActiveBindings(m.dir)["dsh"]) > 0 {
+		return errors.New("请先解除 DSH 接入再切换 profile")
+	}
+	c := m.cfg
+	c.DSHProfile = profile
+	return m.save(c)
 }
 
 func (m *Manager) unbind(agentName, proxyID string, force bool) (string, error) {
@@ -103,13 +134,13 @@ func (m *Manager) unbind(agentName, proxyID string, force bool) (string, error) 
 		return "", errors.New("该代理没有接入此客户端")
 	}
 	if len(kept) == 0 {
-		return runAgentBindings(m.dir, "restore", agentName, nil, force)
+		return m.runAgentBindings("restore", agentName, nil, force)
 	}
 	bs, err := m.bindingsFor(agentName, kept)
 	if err != nil {
 		return "", err
 	}
-	return runAgentBindings(m.dir, "apply", agentName, bs, force)
+	return m.runAgentBindings("apply", agentName, bs, force)
 }
 
 func (m *Manager) changeProvider(q request) error {
@@ -292,6 +323,8 @@ func (m *Manager) execute(ctx context.Context, q request) (result, error) {
 		return result{}, m.changeProvider(q)
 	case "proxy", "deleteProxy":
 		return result{}, m.changeProxy(q)
+	case "dshProfile":
+		return result{}, m.setDSHProfile(q.Profile)
 	case "rules":
 		return result{}, m.updateRules(q.Rules)
 	case "dropVerbosity":
@@ -335,7 +368,7 @@ func (m *Manager) execute(ctx context.Context, q request) (result, error) {
 		}
 		return result{}, err
 	case "restore":
-		msg, err := runAgentBindings(m.dir, "restore", q.Agent, nil, q.Force)
+		msg, err := m.runAgentBindings("restore", q.Agent, nil, q.Force)
 		return result{"message": msg}, err
 	case "preview", "apply":
 		if _, err := m.bindingFor(q.Agent, p, v); err != nil {
@@ -354,7 +387,7 @@ func (m *Manager) execute(ctx context.Context, q request) (result, error) {
 		if err != nil {
 			return nil, err
 		}
-		msg, err := runAgentBindings(m.dir, q.Action, q.Agent, bindings, q.Force)
+		msg, err := m.runAgentBindings(q.Action, q.Agent, bindings, q.Force)
 		return result{"message": msg}, err
 	case "launch":
 		b, err := m.bindingFor(q.Agent, p, v)

@@ -78,6 +78,9 @@ const state = ref<State>({
   agents: {},
   status: {},
   clients: {},
+  dshProfile: 'web',
+  dshProfiles: [],
+  dshBoundProfile: '',
 });
 const effectiveRules = computed<Rule[]>(() => {
   const seen = new Set<string>();
@@ -143,6 +146,12 @@ const boundAgents = (p: ProxyConfig) => Object.keys(clients).filter((id) => isBo
 const clientChoices = ref<Record<string, string>>({});
 const clientMessages = ref<Record<string, string>>({});
 const agentView = ref('all');
+const dshProfileOptions = computed(() => {
+  const names = [...(state.value.dshProfiles || [])];
+  const current = state.value.dshBoundProfile || state.value.dshProfile;
+  if (current && !names.includes(current)) names.unshift(current);
+  return names;
+});
 function compatibleProxies(agent: string) {
   return state.value.proxies.filter((p) => compatibleFor(p).includes(agent));
 }
@@ -247,6 +256,9 @@ async function refresh(reset = false) {
     data.status ??= {};
     data.agents ??= {};
     data.clients ??= {};
+    data.dshProfiles ??= [];
+    data.dshProfile ||= 'web';
+    data.dshBoundProfile ||= '';
     data.subscriptions ??= [];
     data.subscriptions.forEach((s) => {
       s.rules ??= [];
@@ -683,6 +695,19 @@ function proxyProtocolChanged() {
   const q = proxy.value!;
   q.model = proxyEndpoint(q)?.models[0] || '';
 }
+function setDSHProfile(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const profile = select.value;
+  run(async () => {
+    try {
+      await api('dshProfile', { profile });
+      await refresh();
+      notice('DSH profile 已切换为 ' + profile);
+    } finally {
+      select.value = state.value.dshBoundProfile || state.value.dshProfile;
+    }
+  });
+}
 function clientAction(p: ProxyConfig, action: string, agent?: string) {
   const client = agent || selectedAgent(p);
   if (!client) return;
@@ -1064,6 +1089,23 @@ watch(page, () => window.scrollTo(0, 0));
               </div>
               <span class="badge" :class="{ ok: !!state.agents[agentView] }">{{ state.agents[agentView] ? '已检测到客户端' : '未在 PATH 检测到命令行' }}</span>
             </header>
+            <div v-if="agentView === 'dsh'" class="agent-dsh-profile">
+              <label for="dsh-profile">DSH profile</label>
+              <select
+                id="dsh-profile"
+                :value="state.dshBoundProfile || state.dshProfile"
+                :disabled="busy || boundProxies('dsh').length > 0"
+                @change="setDSHProfile"
+              >
+                <option v-for="name in dshProfileOptions" :key="name" :value="name">{{ name }}</option>
+              </select>
+              <small v-if="boundProxies('dsh').length">
+                已接入 {{ state.dshBoundProfile || state.dshProfile }}；解除接入后可切换 profile。
+              </small>
+              <small v-else>
+                接入时写入所选 profile；桌面应用通常是 <code>desktop</code>，<code>dsh web</code> 使用 <code>web</code>。
+              </small>
+            </div>
             <div class="agent-section-head">
               <h3>当前接入</h3>
               <small>{{ boundProxies(agentView).length }} 个</small>
