@@ -9,12 +9,17 @@ import (
 	"strings"
 )
 
-// Detect only checks PATH; it does not run any client or read its credentials.
+// Detect checks PATH and VS Code's user directory; it does not run clients or read credentials.
 func Detect() map[string]string {
 	found := map[string]string{}
 	for _, name := range []string{"codex", "claude", "copilot", "dsh"} {
 		if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
 			found[name] = path
+		}
+	}
+	if dir, err := vsCodeUserDir(); err == nil {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			found["vscode-copilot"] = filepath.Join(dir, "chatLanguageModels.json")
 		}
 	}
 	return found

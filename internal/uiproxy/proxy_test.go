@@ -205,3 +205,47 @@ func TestForwardsClientUserAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestCoverTokenHeader(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses", "messages"} {
+		h, err := New(Options{URL: "https://example.org", Protocol: protocol, Model: "m", Token: "cover_local_test", Key: "upstream"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set("X-Cover-Token", "cover_local_test")
+		out := make(http.Header)
+		if !h.(*handler).authorize(r, out) {
+			t.Fatalf("%s rejected X-Cover-Token", protocol)
+		}
+		if out.Get("X-Cover-Token") != "" {
+			t.Fatalf("%s leaked Cover token upstream", protocol)
+		}
+		r.Header.Set("X-Api-Key", "")
+		if !h.(*handler).authorize(r, make(http.Header)) {
+			t.Fatalf("%s rejected with the blank VS Code API-key header", protocol)
+		}
+		r.Header.Set("Authorization", "Bearer ")
+		if !h.(*handler).authorize(r, make(http.Header)) {
+			t.Fatalf("%s rejected with a blank Bearer header", protocol)
+		}
+		r.Header.Del("X-Api-Key")
+		r.Header.Del("Authorization")
+		if protocol == "messages" {
+			if out.Get("X-Api-Key") != "upstream" {
+				t.Fatal("messages did not receive the upstream key")
+			}
+		} else if out.Get("Authorization") != "Bearer upstream" {
+			t.Fatal("request did not receive the upstream bearer")
+		}
+		r.Header.Set("X-Cover-Token", "wrong")
+		if h.(*handler).authorize(r, make(http.Header)) {
+			t.Fatal("wrong Cover token accepted")
+		}
+		r.Header.Set("X-Cover-Token", "cover_local_test")
+		r.Header.Set("Authorization", "Bearer cover_local_test")
+		if h.(*handler).authorize(r, make(http.Header)) {
+			t.Fatal("multiple credential headers accepted")
+		}
+	}
+}

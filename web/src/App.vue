@@ -115,6 +115,7 @@ const clients: Record<string, string> = {
   claude: 'Claude Code',
   dsh: 'DeepSeek Harness',
   copilot: 'Copilot CLI',
+  'vscode-copilot': 'VS Code Copilot Chat',
 };
 const source = (p: ProxyConfig) =>
   state.value.providers.find((s) => s.id === p.provider);
@@ -162,6 +163,7 @@ const agentDescriptions: Record<string, string> = {
   codex: '使用 OpenAI Responses API。单槽：同一时间只指向一个代理，接入另一个会切换。',
   claude: '使用 Anthropic Messages API。单槽：同一时间只指向一个代理，接入另一个会切换。',
   copilot: '可同时接入多个 Cover 代理，在客户端侧按模型切换；同一代理也可共享给其他客户端。',
+  'vscode-copilot': '写入 VS Code 的 chatLanguageModels.json，可同时接入多个代理；在 Copilot Chat 模型选择器中选择 Cover 模型，必要时重新加载窗口。',
   dsh: '可同时使用多个 Cover 节点；每个节点有独立的模型名和本地令牌。',
 };
 function compatibleFor(p: ProxyConfig) {
@@ -1087,7 +1089,7 @@ watch(page, () => window.scrollTo(0, 0));
                 </div>
                 <p class="entity-note">{{ agentDescriptions[agentView] }}</p>
               </div>
-              <span class="badge" :class="{ ok: !!state.agents[agentView] }">{{ state.agents[agentView] ? '已检测到客户端' : '未在 PATH 检测到命令行' }}</span>
+              <span class="badge" :class="{ ok: !!state.agents[agentView] }">{{ state.agents[agentView] ? '已检测到客户端' : agentView === 'vscode-copilot' ? '未检测到 VS Code 用户目录' : '未在 PATH 检测到命令行' }}</span>
             </header>
             <div v-if="agentView === 'dsh'" class="agent-dsh-profile">
               <label for="dsh-profile">DSH profile</label>
@@ -1128,7 +1130,7 @@ watch(page, () => window.scrollTo(0, 0));
                   </div>
                   <div class="client-actions">
                     <button type="button" @click="clientAction(p, 'preview', agentView)"><Eye />预览配置</button>
-                    <button type="button" :disabled="!status(p)?.running" @click="clientAction(p, 'launch', agentView)"><Play />启动客户端</button>
+                    <button v-if="agentView !== 'vscode-copilot'" type="button" :disabled="!status(p)?.running" @click="clientAction(p, 'launch', agentView)"><Play />启动客户端</button>
                     <button type="button" @click="unbindClient(agentView, p)"><X />解除接入</button>
                   </div>
                 </div>

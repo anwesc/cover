@@ -81,12 +81,46 @@ func New(o Options) (http.Handler, error) {
 }
 
 func (h *handler) authorize(r *http.Request, out http.Header) bool {
-	auth, keys := r.Header.Values("Authorization"), r.Header.Values("X-Api-Key")
-	if len(auth)+len(keys) != 1 {
+	auth, keys, covers := r.Header.Values("Authorization"), r.Header.Values("X-Api-Key"), r.Header.Values("X-Cover-Token")
+	// VS Code sends a blank credential when apiKey is unset (x-api-key: "" for
+	// Messages, or Authorization: Bearer with no value otherwise). Those empty
+	// placeholders carry no credential and must not mask X-Cover-Token.
+	cleanAuth := auth[:0]
+	for _, value := range auth {
+		trimmed := strings.TrimSpace(value)
+		_, token, hasValue := strings.Cut(trimmed, " ")
+		if !strings.EqualFold(trimmed, "Bearer") && (!hasValue || strings.TrimSpace(token) != "") {
+			cleanAuth = append(cleanAuth, value)
+		}
+	}
+	auth = cleanAuth
+	cleanKeys := keys[:0]
+	for _, value := range keys {
+		if strings.TrimSpace(value) != "" {
+			cleanKeys = append(cleanKeys, value)
+		}
+	}
+	keys = cleanKeys
+	cleanCovers := covers[:0]
+	for _, value := range covers {
+		if strings.TrimSpace(value) != "" {
+			cleanCovers = append(cleanCovers, value)
+		}
+	}
+	covers = cleanCovers
+	if len(auth)+len(keys)+len(covers) != 1 {
 		return false
 	}
 	var token string
-	if len(keys) == 1 {
+	if len(covers) == 1 {
+		// VS Code Copilot Chat has no usable apiKey secret for this local
+		// token, so Cover accepts the token in a model request header instead.
+		// Native account pass-through never accepts a Cover token.
+		if h.o.Native {
+			return false
+		}
+		token = covers[0]
+	} else if len(keys) == 1 {
 		if h.o.Protocol != "messages" {
 			return false
 		}

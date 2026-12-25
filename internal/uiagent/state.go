@@ -69,7 +69,7 @@ func ActiveBindings(dir string) map[string][]string {
 	lock.Lock()
 	defer lock.Unlock()
 	out := map[string][]string{}
-	for _, agent := range []string{"codex", "claude", "copilot", "dsh"} {
+	for _, agent := range []string{"codex", "claude", "copilot", "vscode-copilot", "dsh"} {
 		st, exists, err := readAgentState(statePath(dir, agent))
 		if err != nil || !exists {
 			continue

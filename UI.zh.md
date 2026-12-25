@@ -11,7 +11,9 @@ Windows x64 双击 `cover-desktop.exe`，需 WebView2 Runtime。Linux x64 需要
 
 DSH 页签顶部的 Profile 下拉用于选择接入目标 profile（如 desktop / web）。 DSH 要接收图片：先解除接入并停止代理，编辑代理取消「严格模式 · 阻断可识别的内联图片等媒体」，保存并启动后重新接入；Cover 会给 DSH 模型写入 `input: [text, image]`。上游模型本身也必须支持图片输入。 自定义代理会把调用方（Agent/SDK）的 `User-Agent` 原样转发给上游，其他 Cookie、X-Forwarded-For、X-Secret 等非必要请求头仍不会透传。
 
-Copilot CLI 的模型条目会写 `name` 显示名（`Cover · 代理名 · 模型名`），重启 CLI 后在 `/model` 的 "Local and self-hosted" 分组或按名称搜索即可；也可用 `copilot --model <provider>/<model>`。VS Code 的 Copilot Chat 模型选择器不读取 `~/.copilot/providers.json`。Claude Code 写入 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 和 `model`；`/model` 的自动发现默认关闭且只收含 `claude`/`anthropic` 的 ID，`deepseek-flash` 不会出现在自动列表里，但会作为新会话默认模型；手动切换用 `/model deepseek-flash` 或 `claude --model deepseek-flash`。
+Copilot CLI 的模型条目会写 `name` 显示名（`Cover · 代理名 · 模型名`），重启 CLI 后在 `/model` 的 "Local and self-hosted" 分组或按名称搜索即可；也可用 `copilot --model <provider>/<model>`。VS Code 的 Copilot Chat 模型选择器不读取 `~/.copilot/providers.json`。
+
+VS Code Copilot Chat 使用独立文件 `chatLanguageModels.json`（Windows：`%APPDATA%\Code\User\chatLanguageModels.json`，可用 `COVER_VSCODE_USER_DIR` 覆盖用户目录）。接入会追加 `vendor: customendpoint` 的 provider group，模型名是 `Cover · 代理名 · 模型名`。为避免依赖 VS Code SecretStorage，本地令牌写在模型的 `requestHeaders` 中（`X-Cover-Token`），并随文件以 0600 权限保存；不会写 `apiKey`。接入后在 Copilot Chat 的模型选择器中选择，必要时重新加载 VS Code 窗口。token 上限默认 128000 输入 / 16000 输出；若原文件有同 id 模型，会沿用其上下文窗口与最大输出。Claude Code 写入 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 和 `model`；`/model` 的自动发现默认关闭且只收含 `claude`/`anthropic` 的 ID，`deepseek-flash` 不会出现在自动列表里，但会作为新会话默认模型；手动切换用 `/model deepseek-flash` 或 `claude --model deepseek-flash`。
 
 桌面端通过事件即时同步托盘操作后的界面状态。代理页顶部提供「全部代理 / Codex / Claude Code / Copilot CLI / DSH」页签：全部代理页负责启动、停止和编辑；Agent 页列出该客户端当前绑定的代理，以及可接入的兼容代理，并提供预览、接入、解除、启动和恢复原始配置。
 

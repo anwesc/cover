@@ -72,6 +72,12 @@ func pathsFor(agent, dshProfile string) ([]string, error) {
 		return []string{filepath.Join(root("CLAUDE_CONFIG_DIR", ".claude"), "settings.json")}, nil
 	case "copilot":
 		return []string{root("COPILOT_PROVIDERS_CONFIG", ".copilot/providers.json")}, nil
+	case "vscode-copilot":
+		dir, err := vsCodeUserDir()
+		if err != nil {
+			return nil, err
+		}
+		return []string{filepath.Join(dir, "chatLanguageModels.json")}, nil
 	case "dsh":
 		h := root("DSH_HOME", ".dsh")
 		profile := dshProfile
@@ -350,6 +356,11 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 重启 Copilot CLI 后在 /model 的 "Local and self-hosted" 分组选择 ` + b.providerName() + `/` + b.Model + `
 或直接运行：copilot --model ` + b.providerName() + `/` + b.Model
 			}
+			if b.Agent == "vscode-copilot" {
+				msg += `
+重新加载 VS Code 窗口后，在 Copilot Chat 的模型选择器中选择 ` + b.providerName() + `
+`
+			}
 		} else {
 			parts := make([]string, 0, len(bindings))
 			for _, b := range bindings {
@@ -361,6 +372,10 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 			if agentName == "copilot" {
 				msg += `
 重启 Copilot CLI 后在 /model 的 "Local and self-hosted" 分组选择对应 Cover 模型`
+			}
+			if agentName == "vscode-copilot" {
+				msg += `
+重新加载 VS Code 窗口后，在 Copilot Chat 的模型选择器中选择对应 Cover 模型`
 			}
 		}
 		if action == "preview" {

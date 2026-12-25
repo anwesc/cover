@@ -41,6 +41,8 @@ func (b Binding) render(i int, old []byte) ([]byte, error) {
 	switch b.Agent {
 	case "codex":
 		return b.toml(old)
+	case "vscode-copilot":
+		return b.vscodeChat(old)
 	case "dsh":
 		if i == 1 {
 			env := b.envName()
