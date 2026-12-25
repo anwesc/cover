@@ -231,6 +231,40 @@ func stageDesktopUpdate(candidate []byte) error {
 	return nil
 }
 
+// cleanupDesktopUpdateArtifacts removes only files created by this desktop updater.
+// It runs after the new version has opened successfully. CLI rollback files and
+// user-downloaded archives are intentionally untouched.
+func cleanupDesktopUpdateArtifacts() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cleanupDesktopUpdateFiles(exe)
+}
+
+func cleanupDesktopUpdateFiles(exe string) {
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	dir := filepath.Dir(exe)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	previous := filepath.Base(exe) + ".previous"
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		isTempUpdate := strings.HasPrefix(name, ".cover-desktop-update-")
+		isTempHelper := strings.HasPrefix(name, ".cover-desktop-updater-") && strings.HasSuffix(name, ".exe")
+		if name == previous || isTempUpdate || isTempHelper {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+}
+
 func runUpdateHelper() bool {
 	if len(os.Args) < 2 || os.Args[1] != updateHelperArg {
 		return false

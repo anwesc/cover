@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -50,5 +52,35 @@ func TestConfiguredUpdateSources(t *testing.T) {
 func TestDefaultUpdateRepository(t *testing.T) {
 	if updateRepository != "anwesc/cover" {
 		t.Fatalf("default update repository = %q", updateRepository)
+	}
+}
+
+func TestCleanupDesktopUpdateArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "cover-desktop.exe")
+	keep := map[string]bool{
+		"cover-desktop.exe": true, "unrelated.txt": true, "keep.previous.txt": true,
+	}
+	for _, name := range []string{"cover-desktop.exe", "unrelated.txt", "keep.previous.txt", "cover-desktop.exe.previous", ".cover-desktop-update-abc123", ".cover-desktop-updater-def456.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".cover-desktop-update-dir"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cleanupDesktopUpdateFiles(exe)
+	for name := range keep {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("cleanup removed unrelated %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"cover-desktop.exe.previous", ".cover-desktop-update-abc123", ".cover-desktop-updater-def456.exe"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("cleanup left %s (err=%v)", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".cover-desktop-update-dir")); err != nil {
+		t.Fatalf("cleanup removed a directory: %v", err)
 	}
 }

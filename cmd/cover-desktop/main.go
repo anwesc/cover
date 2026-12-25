@@ -61,6 +61,7 @@ func run() error {
 		return e
 	}
 	defer d.manager.Close()
+	cleanupDesktopUpdateArtifacts()
 	v := d.prefs.get()
 	opts := application.WebviewWindowOptions{Title: "Cover Desktop", Name: "cover", Width: v.Width, Height: v.Height, MinWidth: 780, MinHeight: 560, Hidden: *login && v.Hidden && v.Tray, URL: "/?desktop=1#" + d.token}
 	if v.Placed && v.X >= 0 && v.Y >= 0 && v.X < 1400 && v.Y < 800 {
