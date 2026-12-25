@@ -70,7 +70,7 @@ func (m *Manager) bindingFor(agentName string, p Proxy, v provider.Provider) (ag
 	if (agentName == "codex" && protocol != "responses") || (agentName == "claude" && protocol != "messages") || (ep.Native && agentName != "codex" && agentName != "claude") {
 		return agent.Binding{}, errors.New("客户端与代理协议不匹配")
 	}
-	return agent.Binding{Agent: agentName, ID: p.ID, Name: p.Name, Model: p.Model, Protocol: protocol, Token: token, Port: p.Port, Native: ep.Native}, nil
+	return agent.Binding{Agent: agentName, ID: p.ID, Name: p.Name, Model: p.Model, Protocol: protocol, Token: token, Port: p.Port, Native: ep.Native, Images: !p.Strict}, nil
 }
 
 func (m *Manager) bindingsFor(agentName string, ids []string) ([]agent.Binding, error) {

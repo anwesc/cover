@@ -63,3 +63,16 @@ func TestDSHExplicitProfileOverride(t *testing.T) {
 		t.Fatal("bound profile survived restore")
 	}
 }
+
+func TestDSHImageInput(t *testing.T) {
+	b := Binding{Agent: "dsh", ID: "img", Name: "Cover image", Model: "deepseek-flash", Protocol: "messages", Token: "cover_local_image", Port: 8898}
+	plain, err := b.render(0, nil)
+	if err != nil || strings.Contains(string(plain), "input:") {
+		t.Fatalf("default text-only model has image input: %v %s", err, plain)
+	}
+	b.Images = true
+	data, err := b.render(0, nil)
+	if err != nil || !strings.Contains(string(data), "input:") || !strings.Contains(string(data), "- image") {
+		t.Fatalf("image model input missing: %v %s", err, data)
+	}
+}

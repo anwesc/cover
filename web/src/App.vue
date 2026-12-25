@@ -1536,6 +1536,7 @@ watch(page, () => window.scrollTo(0, 0));
               严格模式 · 阻断可识别的内联图片等媒体
             </span>
           </label>
+          <small class="field-hint">关闭严格模式（允许媒体）后，DSH 接入会声明模型支持图片输入。</small>
         </div>
         <details class="rules-details">
           <summary>专属词库 · {{ proxy.rules.length }} 条</summary>

@@ -78,3 +78,18 @@ func TestDSHProfileSelectionRoutesBinding(t *testing.T) {
 		t.Fatalf("profile after unbind = %#v", s["dshProfile"])
 	}
 }
+
+func TestDSHBindingImageInputFollowsStrict(t *testing.T) {
+	manager := &Manager{}
+	v := provider.Provider{ID: "company", Name: "Company", Protocol: "messages", URL: "https://example.invalid", Models: []string{"vision"}}
+	p := Proxy{ID: "vision", Name: "Vision", Provider: v.ID, Protocol: "messages", Model: "vision", Port: 8898, Strict: true}
+	b, err := manager.bindingFor("dsh", p, v)
+	if err != nil || b.Images {
+		t.Fatalf("strict proxy should not declare images: %v %#v", err, b)
+	}
+	p.Strict = false
+	b, err = manager.bindingFor("dsh", p, v)
+	if err != nil || !b.Images {
+		t.Fatalf("media-allowed proxy did not map to DSH image input: %v %#v", err, b)
+	}
+}

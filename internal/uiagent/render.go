@@ -63,7 +63,11 @@ func (b Binding) render(i int, old []byte) ([]byte, error) {
 		if b.Name != "" {
 			name += " · " + b.Name
 		}
-		entry := object{"insert": []object{{"id": b.nodeID(), "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": object{"provider": b.providerName(), "displayName": name, "apiKeyEnv": b.envName(), "api": apis[b.Protocol], "baseURL": b.url(), "models": []object{{"id": b.Model}}}}}}
+		model := object{"id": b.Model}
+		if b.Images {
+			model["input"] = []string{"text", "image"}
+		}
+		entry := object{"insert": []object{{"id": b.nodeID(), "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": object{"provider": b.providerName(), "displayName": name, "apiKeyEnv": b.envName(), "api": apis[b.Protocol], "baseURL": b.url(), "models": []object{model}}}}}
 		var node yaml.Node
 		if node.Encode(entry) != nil {
 			return nil, errMalformed

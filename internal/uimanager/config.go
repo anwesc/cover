@@ -68,6 +68,10 @@ type Manager struct {
 
 var validID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
+// autoProxyStartPort is the first candidate port for auto-created proxies.
+// Tests may override it with COVER_TEST_AUTO_PROXY_PORT to avoid a running app.
+var autoProxyStartPort = 8787
+
 func secret() string { var b [32]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
 func (c config) provider(id string) (provider.Provider, bool) {
@@ -122,7 +126,7 @@ func (c *config) addAutoProxies(p provider.Provider) []Proxy {
 	for _, q := range c.Proxies {
 		usedPorts[q.Port] = true
 	}
-	nextPort := 8787
+	nextPort := autoProxyStartPort
 	added := make([]Proxy, 0, len(eligible))
 	for _, ep := range eligible {
 		port := 0

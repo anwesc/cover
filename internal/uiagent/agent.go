@@ -21,6 +21,7 @@ type Binding struct {
 	Agent, ID, Name, Model, Protocol, Token string
 	Port                                    int
 	Native                                  bool
+	Images                                  bool
 }
 
 var lock sync.Mutex
