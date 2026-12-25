@@ -165,6 +165,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if !h.o.Native {
+		// Preserve the calling agent's identity (for example DSH's deepseek-harness
+		// User-Agent with its profile suffix). Without this Go's Transport would
+		// add its generic Go-http-client/1.1 header to the upstream request.
+		for _, ua := range r.Header.Values("User-Agent") {
+			if ua = strings.TrimSpace(ua); ua != "" {
+				header.Add("User-Agent", ua)
+			}
+		}
+	}
 	if models {
 		data := []map[string]string{}
 		if h.o.Model != "" {

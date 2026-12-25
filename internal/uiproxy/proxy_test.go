@@ -171,3 +171,37 @@ func TestDropVerbosityOption(t *testing.T) {
 		})
 	}
 }
+
+func TestForwardsClientUserAgent(t *testing.T) {
+	for _, tc := range []struct{ protocol, path, base string }{
+		{"chat", "/v1/chat/completions", "/v1"},
+		{"responses", "/v1/responses", "/v1"},
+		{"messages", "/v1/messages", ""},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			want := "deepseek-harness/0.3.0 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/desktop"
+			var got []string
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = append([]string(nil), r.Header.Values("User-Agent")...)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			defer s.Close()
+			h, err := New(Options{URL: s.URL + tc.base + "/", Protocol: tc.protocol, Model: "fixed", Token: "local", Key: "upstream"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest("POST", tc.path, strings.NewReader(`{"input":"hi"}`))
+			r.Header.Set("Authorization", "Bearer local")
+			r.Header.Set("User-Agent", want)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != 200 {
+				t.Fatalf("status %d: %s", w.Code, w.Body.String())
+			}
+			if len(got) != 1 || got[0] != want {
+				t.Fatalf("upstream User-Agent = %q, want %q", got, want)
+			}
+		})
+	}
+}
