@@ -305,6 +305,9 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 	if agentName == "dsh-env" {
 		return runDSHEnvBindings(dir, action, bindings)
 	}
+	if agentName == "copilot" || agentName == "vscode-copilot" {
+		return runJSONSurgicalBindings(dir, action, agentName, bindings)
+	}
 
 	backup := statePath(dir, agentName)
 	st, exists, err := readAgentState(backup)

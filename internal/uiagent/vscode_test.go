@@ -69,7 +69,7 @@ func TestVSCodeCopilotBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, _ := os.ReadFile(path)
-	if string(restored) != string(original) {
+	if !jsonEqualIgnoringEmptyArrays(string(restored), string(original)) {
 		t.Fatalf("restore = %s", restored)
 	}
 	if len(ActiveBindings(dir)["vscode-copilot"]) != 0 {

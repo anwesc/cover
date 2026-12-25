@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -69,13 +70,22 @@ note = "existing"`},
 			}
 			write("external")
 			for _, op := range []string{"apply", "restore"} {
-				if _, err = Run(dir, op, b); !errors.Is(err, errConflict) || read() != "external" {
+				_, err = Run(dir, op, b)
+				if tc.agent == "copilot" {
+					if err == nil || read() != "external" {
+						t.Fatal(op, err)
+					}
+				} else if !errors.Is(err, errConflict) || read() != "external" {
 					t.Fatal(op, err)
 				}
 			}
 			write(data)
 			run("restore")
-			if read() != tc.old {
+			if tc.agent == "copilot" {
+				if !jsonEqualIgnoringEmptyArrays(read(), tc.old) {
+					t.Fatal("restore changed config")
+				}
+			} else if read() != tc.old {
 				t.Fatal("restore changed bytes")
 			}
 			if len(paths) > 1 {
@@ -152,4 +162,30 @@ func TestCopilotProviderModelHasDisplayName(t *testing.T) {
 	if m.Name != "Cover · litellm · Messages · deepseek-flash" {
 		t.Fatalf("Copilot display name = %q", m.Name)
 	}
+}
+
+func jsonEqualIgnoringEmptyArrays(got, want string) bool {
+	var g, w any
+	if json.Unmarshal([]byte(got), &g) != nil || json.Unmarshal([]byte(want), &w) != nil {
+		return false
+	}
+	return reflect.DeepEqual(normalizeEmptyArrays(g), normalizeEmptyArrays(w))
+}
+
+func normalizeEmptyArrays(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, value := range x {
+			if arr, ok := value.([]any); ok && len(arr) == 0 {
+				delete(x, k)
+				continue
+			}
+			x[k] = normalizeEmptyArrays(value)
+		}
+	case []any:
+		for i, value := range x {
+			x[i] = normalizeEmptyArrays(value)
+		}
+	}
+	return v
 }

@@ -19,7 +19,7 @@ VS Code Copilot Chat 使用独立文件 `chatLanguageModels.json`（Windows：`%
 
 - Codex / Claude Code 是单槽：同时只指向一个代理，接入另一个会切换；旧代理仍可被其他客户端使用。
 - Copilot CLI / VS Code Copilot Chat / DSH Desktop / DSH Web 是多槽：同一代理可被多个兼容客户端同时接入，一个客户端也可以有多个 Cover 代理；DSH 的 Desktop 和 Web 是各自独立的绑定，不再共享一个 profile 下拉。
-- 已绑定客户端的代理需先解除接入，才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置再删除。Codex / Claude Code / Copilot CLI / VS Code Copilot Chat 外部修改配置文件后再写入/还原会提示冲突，不会覆盖；确认后可选择强制恢复/重新接入，Cover 会先把被修改的当前配置另存到 `agent-backups/conflicts/`，再从原始基线重建。DeepSeek Harness 的 `cordis.patch.yml` 与 `.env` 采用定向清理：只删除/重建 Cover 自己的条目与变量行，绑定期间其它插件或环境变量的修改会保留。
+- 已绑定客户端的代理需先解除接入，才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置再删除。Codex / Claude Code 外部修改配置文件后再写入/还原会提示冲突，不会覆盖；确认后可选择强制恢复/重新接入，Cover 会先把被修改的当前配置另存到 `agent-backups/conflicts/`，再从原始基线重建。DeepSeek Harness 的 `cordis.patch.yml` 与 `.env`、Copilot CLI 的 `providers.json`、VS Code Copilot Chat 的 `chatLanguageModels.json` 采用定向清理：只删除/重建 Cover 自己的条目（DSH 还包括 `COVER_DSH_LOCAL_KEY*` 环境变量行），绑定期间其它插件、供应商、模型或环境变量的修改会保留，也不再因为外部修改报冲突。
 - 如果上游是 LiteLLM 路由 DeepSeek 等不支持 Responses `text.verbosity` 的服务，在「Codex」页签的代理卡上勾选「移除 Responses 的 `text.verbosity`」，立即生效，不必先解除或停止代理；`text.format` 等其它字段仍会保留。该开关实际存在代理上，会影响这个代理的所有 Responses 请求（因为限制来自上游，而代理可能被多个客户端共享）。
 
 桌面版为独立 Go 模块。先在 web 目录运行 `npm ci && npm run build`，再进入 `cmd/cover-desktop`，Windows 执行 `go build -tags production -ldflags="-s -w -H windowsgui" -o cover-desktop.exe .`；Linux 执行 `CGO_ENABLED=0 go build -tags production,purego -o cover-desktop-linux-amd64 .`。该目录需单独执行 `go test ./...`。

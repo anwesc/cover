@@ -60,7 +60,11 @@ func TestMultipleBindingsRebuiltFromBaseline(t *testing.T) {
 			}
 			for p, want := range original {
 				got, _ := os.ReadFile(p)
-				if string(got) != want {
+				if agentName == "copilot" {
+					if !jsonEqualIgnoringEmptyArrays(string(got), want) {
+						t.Fatalf("restore %s = %q", p, got)
+					}
+				} else if string(got) != want {
 					t.Fatalf("restore %s = %q", p, got)
 				}
 			}
