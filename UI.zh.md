@@ -9,7 +9,7 @@ Windows x64 双击 `cover-desktop.exe`，需 WebView2 Runtime。Linux x64 需要
 
 托盘可操作单个或全部代理、复制本地地址、启动兼容客户端。修改供应商或模型需先停止代理；已绑定客户端的代理需先解除接入才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置。新代理默认勾选「随 Cover 启动」；旧版升级时会一次性把已有代理设为随 Cover 启动，之后可在代理编辑里取消。默认将 API Key 保存到系统凭据库；勾选「仅本次会话生效」时不落盘，重启后需重新输入密钥。
 
-DSH 按 profile 分为独立的 Agent 分组：`DSH Desktop` 对应 `desktop`，`DSH Web` 对应 `web`（其他 profile 显示为 `DSH · <profile>`）。同一代理可分别接入 Desktop 和 Web，互不覆盖。Cover 会在共享的 `~/.dsh/.env` 中统一维护所有已接入 profile 的本地令牌：解除一个 profile 不会擦掉另一个 profile 的令牌，全部解除后恢复原始 `.env`。旧版共享 `dsh` 的接入会显示为「DeepSeek Harness（旧绑定）」，解除后即可按 Desktop / Web 重新接入。DSH 要接收图片：先解除接入并停止代理，编辑代理取消「严格模式 · 阻断可识别的内联图片等媒体」，保存并启动后重新接入；Cover 会给 DSH 模型写入 `input: [text, image]`。上游模型本身也必须支持图片输入。 自定义代理会把调用方（Agent/SDK）的 `User-Agent` 原样转发给上游，其他 Cookie、X-Forwarded-For、X-Secret 等非必要请求头仍不会透传。
+DSH 按 profile 分为独立的 Agent 分组：`DSH Desktop` 对应 `desktop`，`DSH Web` 对应 `web`（其他 profile 显示为 `DSH · <profile>`）。同一代理可分别接入 Desktop 和 Web，互不覆盖。Cover 会在共享的 `~/.dsh/.env` 中统一维护所有已接入 profile 的本地令牌：解除一个 profile 不会擦掉另一个 profile 的令牌，只删除 Cover 写入的 `COVER_DSH_LOCAL_KEY*` 行，其它环境变量保留。DSH 的 `cordis.patch.yml` 会包含所有插件的配置，因此 Cover 的接入、重接和解除都基于当前文件只增删 Cover 自己的 `llm-pi-ai-cover*` 条目，不再整文件回滚；绑定期间其它插件的修改会保留，也不会因此报冲突。旧版共享 `dsh` 的接入会显示为「DeepSeek Harness（旧绑定）」，解除后即可按 Desktop / Web 重新接入。DSH 要接收图片：先解除接入并停止代理，编辑代理取消「严格模式 · 阻断可识别的内联图片等媒体」，保存并启动后重新接入；Cover 会给 DSH 模型写入 `input: [text, image]`。上游模型本身也必须支持图片输入。 自定义代理会把调用方（Agent/SDK）的 `User-Agent` 原样转发给上游，其他 Cookie、X-Forwarded-For、X-Secret 等非必要请求头仍不会透传。
 
 Copilot CLI 的模型条目会写 `name` 显示名（`Cover · 代理名 · 模型名`），重启 CLI 后在 `/model` 的 "Local and self-hosted" 分组或按名称搜索即可；也可用 `copilot --model <provider>/<model>`。VS Code 的 Copilot Chat 模型选择器不读取 `~/.copilot/providers.json`。
 
@@ -19,7 +19,7 @@ VS Code Copilot Chat 使用独立文件 `chatLanguageModels.json`（Windows：`%
 
 - Codex / Claude Code 是单槽：同时只指向一个代理，接入另一个会切换；旧代理仍可被其他客户端使用。
 - Copilot CLI / VS Code Copilot Chat / DSH Desktop / DSH Web 是多槽：同一代理可被多个兼容客户端同时接入，一个客户端也可以有多个 Cover 代理；DSH 的 Desktop 和 Web 是各自独立的绑定，不再共享一个 profile 下拉。
-- 已绑定客户端的代理需先解除接入，才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置再删除。外部修改配置文件后再写入/还原会提示冲突，不会覆盖；确认后可选择强制恢复/重新接入，Cover 会先把被修改的当前配置另存到 `agent-backups/conflicts/`，再从原始基线重建。
+- 已绑定客户端的代理需先解除接入，才能编辑；删除已接入的代理时，确认后会先解除接入并恢复客户端配置再删除。Codex / Claude Code / Copilot CLI / VS Code Copilot Chat 外部修改配置文件后再写入/还原会提示冲突，不会覆盖；确认后可选择强制恢复/重新接入，Cover 会先把被修改的当前配置另存到 `agent-backups/conflicts/`，再从原始基线重建。DeepSeek Harness 的 `cordis.patch.yml` 与 `.env` 采用定向清理：只删除/重建 Cover 自己的条目与变量行，绑定期间其它插件或环境变量的修改会保留。
 - 如果上游是 LiteLLM 路由 DeepSeek 等不支持 Responses `text.verbosity` 的服务，在「Codex」页签的代理卡上勾选「移除 Responses 的 `text.verbosity`」，立即生效，不必先解除或停止代理；`text.format` 等其它字段仍会保留。该开关实际存在代理上，会影响这个代理的所有 Responses 请求（因为限制来自上游，而代理可能被多个客户端共享）。
 
 桌面版为独立 Go 模块。先在 web 目录运行 `npm ci && npm run build`，再进入 `cmd/cover-desktop`，Windows 执行 `go build -tags production -ldflags="-s -w -H windowsgui" -o cover-desktop.exe .`；Linux 执行 `CGO_ENABLED=0 go build -tags production,purego -o cover-desktop-linux-amd64 .`。该目录需单独执行 `go test ./...`。

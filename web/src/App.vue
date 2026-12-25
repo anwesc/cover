@@ -220,8 +220,11 @@ const agentDescriptions: Record<string, string> = {
   copilot: '可同时接入多个 Cover 代理，在客户端侧按模型切换；同一代理也可共享给其他客户端。',
   'vscode-copilot': '写入 VS Code 的 chatLanguageModels.json，可同时接入多个代理；在 Copilot Chat 模型选择器中选择 Cover 模型，必要时重新加载窗口。',
 };
+function dshAgent(agent: string) {
+  return agent === 'dsh' || agent.startsWith('dsh-');
+}
 function agentDescription(agent: string) {
-  if (agent.startsWith('dsh-')) return `DeepSeek Harness 的 ${agent.slice(4)} profile：可同时使用多个 Cover 节点；各 profile 独立绑定。`;
+  if (agent.startsWith('dsh-')) return `DeepSeek Harness 的 ${agent.slice(4)} profile：可同时使用多个 Cover 节点；各 profile 独立绑定。解除接入只移除 Cover 自己写入的条目，其它插件配置保留。`;
   if (agent === 'dsh') return '旧版共享 profile 的 DeepSeek Harness 接入。解除后可按 Desktop / Web 分别接入。';
   return agentDescriptions[agent] || '';
 }
@@ -1234,8 +1237,8 @@ watch(page, () => window.scrollTo(0, 0));
             </div>
             <small v-else class="field-hint">没有剩余可接入的兼容代理。协议不匹配的代理不会出现在这里，可在「全部代理」里查看。</small>
             <footer class="agent-foot">
-              <small>恢复会把这个客户端的配置还原为最初备份。</small>
-              <button type="button" class="soft" :disabled="!boundProxies(agentView).length" @click="restoreAgent(agentView)"><RotateCcw />恢复该客户端原始配置</button>
+              <small>{{ dshAgent(agentView) ? 'DSH 的恢复只移除 Cover 写入的条目，其它插件配置保留。' : '恢复会把这个客户端的配置还原为最初备份。' }}</small>
+              <button type="button" class="soft" :disabled="!boundProxies(agentView).length" @click="restoreAgent(agentView)"><RotateCcw />{{ dshAgent(agentView) ? '移除 Cover 的接入配置' : '恢复该客户端原始配置' }}</button>
             </footer>
           </section>
         </template>

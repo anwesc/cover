@@ -299,6 +299,13 @@ func runBindings(dir, action, agentName, dshProfile string, bindings []Binding, 
 			return "", errors.New("该客户端一次只能接入一个代理")
 		}
 	}
+	if _, ok := dshAgentProfile(agentName); ok {
+		return runDSHProfileBindings(dir, action, agentName, bindings, force)
+	}
+	if agentName == "dsh-env" {
+		return runDSHEnvBindings(dir, action, bindings)
+	}
+
 	backup := statePath(dir, agentName)
 	st, exists, err := readAgentState(backup)
 	if err != nil {

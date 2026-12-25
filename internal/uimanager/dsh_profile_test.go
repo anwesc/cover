@@ -153,7 +153,7 @@ func TestDSHProfilesBindIndependently(t *testing.T) {
 	}
 	do(request{Action: "unbind", ID: p.ID, Agent: "dsh-desktop"})
 	if data, _ := os.ReadFile(desktop); string(data) != originalDesktop {
-		t.Fatal("desktop profile was not restored")
+		t.Fatalf("desktop profile was not restored: %q vs %q", data, originalDesktop)
 	}
 	if data, _ := os.ReadFile(web); !strings.Contains(string(data), p.Model) {
 		t.Fatal("unbinding desktop wiped web binding")
@@ -167,5 +167,47 @@ func TestDSHProfilesBindIndependently(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(envPath); string(data) != originalEnv {
 		t.Fatalf("original DSH .env was not restored: %s", data)
+	}
+}
+
+func TestDSHExternalPluginEditDoesNotBlockUnbind(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "dsh-home")
+	desktop := filepath.Join(home, "profiles", "desktop", "cordis.patch.yml")
+	if err := os.MkdirAll(filepath.Dir(desktop), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(desktop, []byte("- id: desktop-existing\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DSH_HOME", home)
+	t.Setenv("DSH_PROFILE", "")
+	m, err := Open(filepath.Join(root, "manager"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	do := func(q request) {
+		t.Helper()
+		if _, err := m.execute(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := provider.Provider{ID: "company", Name: "Company", Protocol: "messages", URL: "https://example.invalid", Models: []string{"model-one"}}
+	do(request{Action: "provider", Provider: v, Key: "ephemeral-test"})
+	p := proxyForTest(t, m, v.ID)
+	do(request{Action: "start", ID: p.ID})
+	do(request{Action: "apply", ID: p.ID, Agent: "dsh-desktop"})
+	data, _ := os.ReadFile(desktop)
+	if err := os.WriteFile(desktop, append(data, []byte("- id: my-plugin\n  name: '@user/plugin'\n  config:\n    enabled: true\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	do(request{Action: "unbind", ID: p.ID, Agent: "dsh-desktop"})
+	got, _ := os.ReadFile(desktop)
+	if strings.Contains(string(got), "llm-pi-ai-cover") {
+		t.Fatalf("Cover rows remain after unbind: %s", got)
+	}
+	if !strings.Contains(string(got), "my-plugin") || !strings.Contains(string(got), "desktop-existing") {
+		t.Fatalf("external plugin edit or baseline lost after unbind: %s", got)
 	}
 }
