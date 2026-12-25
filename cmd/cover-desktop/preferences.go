@@ -10,11 +10,12 @@ import (
 )
 
 type preferences struct {
-	Autostart     bool `json:"autostart"`
-	Hidden        bool `json:"hidden"`
-	HideOnClose   bool `json:"hideOnClose"`
-	Notifications bool `json:"notifications"`
-	Tray          bool `json:"tray"`
+	Autostart         bool `json:"autostart"`
+	AutostartPrompted bool `json:"autostartPrompted,omitempty"`
+	Hidden            bool `json:"hidden"`
+	HideOnClose       bool `json:"hideOnClose"`
+	Notifications     bool `json:"notifications"`
+	Tray              bool `json:"tray"`
 }
 type geometry struct {
 	Width, Height, X, Y int
@@ -28,6 +29,23 @@ type store struct {
 	mu      sync.Mutex
 	path    string
 	current settings
+	// Optional test seams; nil uses the real OS login integration.
+	enabled func() (bool, error)
+	apply   func(bool, string) error
+}
+
+func (s *store) autostartEnabled() (bool, error) {
+	if s.enabled != nil {
+		return s.enabled()
+	}
+	return autostart.Enabled()
+}
+
+func (s *store) setAutostart(enable bool, exe string) error {
+	if s.apply != nil {
+		return s.apply(enable, exe)
+	}
+	return autostart.Set(enable, exe)
 }
 
 func (s *store) load(path string, tray bool) error {
@@ -42,7 +60,12 @@ func (s *store) load(path string, tray bool) error {
 		return e
 	}
 	v.Tray = tray
-	v.Autostart, _ = autostart.Enabled()
+	v.Autostart, _ = s.autostartEnabled()
+	// An existing OS login entry already reflects the user's choice. Otherwise
+	// leave the prompt pending so the first desktop run can ask explicitly.
+	if v.Autostart {
+		v.AutostartPrompted = true
+	}
 	s.current = v
 	return nil
 }
@@ -72,6 +95,9 @@ func (s *store) save(p preferences) error {
 	defer s.mu.Unlock()
 	v := s.current
 	p.Tray = v.Tray
+	if v.AutostartPrompted {
+		p.AutostartPrompted = true
+	}
 	if !p.Tray {
 		p.Hidden = false
 		p.HideOnClose = false
@@ -81,12 +107,12 @@ func (s *store) save(p preferences) error {
 		if e != nil {
 			return e
 		}
-		if e = autostart.Set(p.Autostart, exe); e != nil {
+		if e = s.setAutostart(p.Autostart, exe); e != nil {
 			return e
 		}
 		v.preferences = p
 		if e = s.persist(v); e != nil {
-			return errors.Join(e, autostart.Set(!p.Autostart, exe))
+			return errors.Join(e, s.setAutostart(!p.Autostart, exe))
 		}
 		return nil
 	}

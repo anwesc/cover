@@ -40,6 +40,9 @@ type config struct {
 	// DefaultsSeeded records the one-time introduction of built-in account providers.
 	// Deleting them later must not make them reappear on every launch.
 	DefaultsSeeded bool `json:"defaultsSeeded,omitempty"`
+	// DefaultProxiesSeeded records the one-time backfill of proxies for the built-in
+	// account providers. It is separate so existing installs receive them once too.
+	DefaultProxiesSeeded bool `json:"defaultProxiesSeeded,omitempty"`
 }
 
 type Manager struct {
@@ -70,6 +73,47 @@ func (c config) proxy(id string) (Proxy, bool) {
 		}
 	}
 	return Proxy{}, false
+}
+
+// addAutoProxy appends a default, stopped proxy for a provider once. Custom
+// providers need a known model; account-login providers can pass the model through.
+func (c *config) addAutoProxy(p provider.Provider) (Proxy, bool) {
+	if !p.Native && len(p.Models) == 0 {
+		return Proxy{}, false
+	}
+	for _, q := range c.Proxies {
+		if q.Provider == p.ID {
+			return Proxy{}, false
+		}
+	}
+	used := map[int]bool{}
+	for _, q := range c.Proxies {
+		used[q.Port] = true
+	}
+	port := 0
+	for candidate := 8787; candidate <= 65535; candidate++ {
+		if !used[candidate] {
+			port = candidate
+			break
+		}
+	}
+	if port == 0 {
+		return Proxy{}, false
+	}
+	id := ""
+	for {
+		id = "auto-" + secret()[:12]
+		if _, exists := c.proxy(id); !exists {
+			break
+		}
+	}
+	q := Proxy{ID: id, Name: p.Name + " 代理", Provider: p.ID, Port: port, Rules: []proxy.Rule{}, Strict: true}
+	if !p.Native {
+		q.Model = p.Models[0]
+	}
+	c.Proxies = append(c.Proxies, q)
+	c.Tokens[id] = "cover_local_" + secret()
+	return q, true
 }
 
 func validateRules(r []proxy.Rule) error {
@@ -155,6 +199,7 @@ func Open(dir string) (*Manager, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
+	changed := false
 	if !c.DefaultsSeeded {
 		c.DefaultsSeeded = true
 		for _, preset := range accountProviders() {
@@ -162,6 +207,18 @@ func Open(dir string) (*Manager, error) {
 				c.Providers = append(c.Providers, preset)
 			}
 		}
+		changed = true
+	}
+	if !c.DefaultProxiesSeeded {
+		for _, preset := range accountProviders() {
+			if p, exists := c.provider(preset.ID); exists {
+				c.addAutoProxy(p)
+			}
+		}
+		c.DefaultProxiesSeeded = true
+		changed = true
+	}
+	if changed {
 		if err := m.save(c); err != nil {
 			return nil, err
 		}

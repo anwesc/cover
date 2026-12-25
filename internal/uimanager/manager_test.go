@@ -80,6 +80,7 @@ func TestParallelProxies(t *testing.T) {
 		t.Fatal("key reused after URL change")
 	}
 	do(request{Action: "rules", Rules: []proxy.Rule{{Value: "CommonWord"}}})
+	created := map[string]Proxy{}
 	for _, id := range []string{"alpha", "beta", "gamma"} {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
@@ -87,7 +88,9 @@ func TestParallelProxies(t *testing.T) {
 		}
 		port := ln.Addr().(*net.TCPAddr).Port
 		ln.Close()
-		do(request{Action: "proxy", Proxy: Proxy{ID: id, Name: id, Model: id, Port: port, Auto: true, Provider: v.ID, Rules: []proxy.Rule{{Value: "Local" + id}}}})
+		p := Proxy{ID: id, Name: id, Model: id, Port: port, Auto: true, Provider: v.ID, Rules: []proxy.Rule{{Value: "Local" + id}}}
+		do(request{Action: "proxy", Proxy: p})
+		created[id] = p
 		do(request{Action: "start", ID: id})
 	}
 	send := func(p Proxy, token, word string, code int) {
@@ -105,9 +108,9 @@ func TestParallelProxies(t *testing.T) {
 			t.Errorf("status %d or restore failed: %s", res.StatusCode, body)
 		}
 	}
-	send(m.cfg.Proxies[0], m.cfg.Tokens["beta"], "CommonWord", 401)
+	send(created["alpha"], m.cfg.Tokens["beta"], "CommonWord", 401)
 	var wg sync.WaitGroup
-	for _, p := range m.cfg.Proxies {
+	for _, p := range created {
 		wg.Go(func() { send(p, m.cfg.Tokens[p.ID], "CommonWord", 200) })
 	}
 	wg.Wait()
@@ -115,7 +118,7 @@ func TestParallelProxies(t *testing.T) {
 	if m.updateRules([]proxy.Rule{{Regex: true, Value: "["}}) == nil {
 		t.Fatal("accepted invalid rules")
 	}
-	send(m.cfg.Proxies[0], m.cfg.Tokens["alpha"], "NewWord", 200)
+	send(created["alpha"], m.cfg.Tokens["alpha"], "NewWord", 200)
 	m.Close()
 	data, e := os.ReadFile(filepath.Join(dir, "manager.json"))
 	if e != nil || strings.Contains(string(data), "ephemeral-test") {
@@ -146,6 +149,17 @@ func TestSeedsAccountProvidersOnce(t *testing.T) {
 		if !ok || !p.Native || p.HasKey || p.Persist || p.URL != wantURL {
 			t.Fatalf("bad preset %q: %+v", id, p)
 		}
+		q := proxyForTest(t, m, id)
+		if q.Name != p.Name+" 代理" || q.Model != "" || q.Auto || !q.Strict || q.Provider != id {
+			t.Fatalf("bad preset proxy for %q: %+v", id, q)
+		}
+	}
+	codexProxy := proxyForTest(t, m, "codex-account")
+	if _, err = m.execute(context.Background(), request{Action: "deleteProvider", ID: "codex-account"}); err == nil {
+		t.Fatal("deleted a provider with a linked proxy")
+	}
+	if _, err = m.execute(context.Background(), request{Action: "deleteProxy", ID: codexProxy.ID}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = m.execute(context.Background(), request{Action: "deleteProvider", ID: "codex-account"}); err != nil {
 		t.Fatal(err)
@@ -161,6 +175,9 @@ func TestSeedsAccountProvidersOnce(t *testing.T) {
 	}
 	if _, exists := reopened.cfg.provider("claude-account"); !exists {
 		t.Fatal("missing Claude account provider")
+	}
+	if len(reopened.cfg.Proxies) != 1 || reopened.cfg.Proxies[0].Provider != "claude-account" {
+		t.Fatalf("deleted default proxy was re-added: %+v", reopened.cfg.Proxies)
 	}
 }
 
@@ -192,6 +209,12 @@ func TestSeedsOldConfigWithoutOverwritingCollision(t *testing.T) {
 	if !m.cfg.DefaultsSeeded {
 		t.Fatal("migration was not persisted")
 	}
+	if len(m.cfg.Proxies) != 1 || m.cfg.Proxies[0].Provider != "claude-account" {
+		t.Fatalf("collision provider should not receive an incomplete proxy: %+v", m.cfg.Proxies)
+	}
+	if !m.cfg.DefaultProxiesSeeded {
+		t.Fatal("default proxy backfill was not persisted")
+	}
 	m.Close()
 	m2, err := Open(dir)
 	if err != nil {
@@ -201,4 +224,21 @@ func TestSeedsOldConfigWithoutOverwritingCollision(t *testing.T) {
 	if len(m2.cfg.Providers) != 2 {
 		t.Fatal("default migration repeated")
 	}
+	if len(m2.cfg.Proxies) != 1 {
+		t.Fatal("default proxy migration repeated")
+	}
+}
+
+func proxyForTest(t *testing.T, m *Manager, providerID string) Proxy {
+	t.Helper()
+	var found []Proxy
+	for _, p := range m.cfg.Proxies {
+		if p.Provider == providerID {
+			found = append(found, p)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want one proxy for %q, got %+v", providerID, found)
+	}
+	return found[0]
 }

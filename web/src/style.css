@@ -1370,6 +1370,18 @@ summary {
 .global-alert {
   margin-top: 14px;
 }
+.update-alert {
+  align-items: center;
+  margin-top: 14px;
+}
+.update-alert .grow {
+  flex: 1;
+}
+.update-alert button {
+  flex: none;
+  padding: 5px 11px;
+  font-size: 12px;
+}
 .toast {
   position: fixed;
   left: 50%;
@@ -1504,6 +1516,12 @@ dialog::backdrop {
 }
 .dialog-actions button {
   min-width: 92px;
+}
+.autostart-copy {
+  margin: -4px 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
 }
 .dialog-toast {
   position: sticky;

@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"time"
 )
 
 // Wails delivers requests in process. No loopback management listener.
@@ -16,6 +17,7 @@ type bridge struct {
 	manager *uimanager.Manager
 	prefs   store
 	token   string
+	quit    func()
 }
 
 func (b *bridge) assets() http.Handler {
@@ -54,6 +56,11 @@ func (b *bridge) assets() http.Handler {
 					e = b.prefs.save(*q.Preferences)
 					out = b.prefs.get().preferences
 				}
+			case "updateCheck":
+				out, e = b.checkUpdate(r.Context())
+			case "installUpdate":
+				e = b.installUpdate(r.Context())
+				out = map[string]bool{"restarting": e == nil}
 			default:
 				out, e = b.manager.Dispatch(r.Context(), data)
 			}
@@ -63,5 +70,11 @@ func (b *bridge) assets() http.Handler {
 			out = map[string]string{"error": e.Error()}
 		}
 		_ = json.NewEncoder(w).Encode(out)
+		if q.Action == "installUpdate" && e == nil && b.quit != nil {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				b.quit()
+			}()
+		}
 	})
 }

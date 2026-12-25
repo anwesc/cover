@@ -1,7 +1,14 @@
 export type Theme = 'system' | 'light' | 'dark'
 
+export type UpdateInfo = {
+  current: string
+  latest?: string
+  available: boolean
+}
+
 export interface Preferences {
   autostart: boolean
+  autostartPrompted?: boolean
   hidden: boolean
   hideOnClose: boolean
   notifications: boolean

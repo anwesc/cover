@@ -26,6 +26,9 @@ type desktop struct {
 }
 
 func main() {
+	if runUpdateHelper() {
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
@@ -46,6 +49,10 @@ func run() error {
 			a.show()
 		}
 	}}})
+	d.bridge.quit = func() {
+		d.quitting.Store(true)
+		d.app.Quit()
+	}
 	if e = d.prefs.load(filepath.Join(dir, "desktop.json"), !*noTray && hasTray()); e != nil {
 		return e
 	}

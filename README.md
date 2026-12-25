@@ -160,9 +160,24 @@ On Linux/macOS, `cover update` downloads a published release over HTTPS,
 verifies its SHA-256 against the release checksums, validates the candidate,
 and saves the current binary for rollback. If the restarted daemon fails its
 health check, Cover restores the previous binary and attempts to restart it.
-Configuration is preserved. Windows users should stop Cover and rerun the
+The desktop app checks the latest release when it starts (and every six hours).
+It shows an update banner; after confirmation it downloads and verifies the
+desktop archive, replaces the binary through a small updater helper, restarts,
+and falls back to the previous binary if replacement fails. Auto-update on the
+desktop is available for Linux amd64 and Windows amd64 builds.
+Configuration is preserved. Windows CLI users should stop Cover and rerun the
 release installer. Updates use published releases, not unreleased commits on
 `main`; checksums detect damaged downloads but are not independent signatures.
+
+### Release workflow
+
+Pushing a `vX.Y.Z` tag publishes the release. You can also run the **Release**
+workflow manually from GitHub Actions and choose `patch`, `minor`, or `major`;
+CI then tags the selected branch's current commit with the next version. The
+workflow builds the CLI, management UI, and Linux/Windows desktop archives,
+then publishes them with SHA-256 checksums and release notes. The desktop
+update repository is baked into the build from `GITHUB_REPOSITORY`, so releases
+from forks check the correct repository.
 
 ## Privacy policies
 

@@ -74,11 +74,29 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
       - name: Verify dependencies
         run: go mod verify
 
       - name: Run tests
         run: go test -race -count=1 ./...
+
+      - name: Test management UI
+        run: |
+          npm ci --prefix web
+          npm test --prefix web
+          npm run build --prefix web
+          git diff --exit-code -- web/dist
+
+      - name: Test desktop module
+        run: |
+          cd cmd/cover-desktop
+          CGO_ENABLED=0 go test -tags "production,purego" -count=1 ./...
+          CGO_ENABLED=0 go vet -tags "production,purego" ./...
 
       - name: Test release installer
         run: bash scripts/install_test.sh

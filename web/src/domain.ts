@@ -15,6 +15,21 @@ export type Provider = {
   hasKey: boolean
   persist: boolean
 }
+
+export function newProvider(id: string): Provider {
+  return {
+    id,
+    name: '',
+    protocol: 'responses',
+    url: '',
+    native: false,
+    models: [],
+    hasKey: false,
+    // Saving to the OS credential store is opt-out, not opt-in.
+    persist: true,
+  }
+}
+
 export type ProxyConfig = {
   id: string
   name: string

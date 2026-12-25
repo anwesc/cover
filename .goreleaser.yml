@@ -24,11 +24,95 @@ builds:
       - -X main.version={{.Version}}
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
+  - id: cover-ui
+    main: ./cmd/cover-ui
+    binary: cover-ui
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+  - id: cover-desktop-linux
+    dir: ./cmd/cover-desktop
+    main: .
+    binary: cover-desktop
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - linux
+    goarch:
+      - amd64
+    tags:
+      - production
+      - purego
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.Commit}}
+      - -X main.date={{.Date}}
+      - -X main.updateRepository={{ .Env.GITHUB_REPOSITORY }}
+  - id: cover-desktop-windows
+    dir: ./cmd/cover-desktop
+    main: .
+    binary: cover-desktop
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - windows
+    goarch:
+      - amd64
+    tags:
+      - production
+    ldflags:
+      - -s -w
+      - -H=windowsgui
+      - -X main.version={{.Version}}
+      - -X main.commit={{.Commit}}
+      - -X main.date={{.Date}}
+      - -X main.updateRepository={{ .Env.GITHUB_REPOSITORY }}
 
 archives:
   - id: cover
     ids:
       - cover
+    name_template: "cover_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+  - id: cover-ui
+    ids:
+      - cover-ui
+    name_template: "cover-ui_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+  - id: cover-desktop
+    ids:
+      - cover-desktop-linux
+      - cover-desktop-windows
+    name_template: "cover-desktop_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats:
       - tar.gz
     format_overrides:

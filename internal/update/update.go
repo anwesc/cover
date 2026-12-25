@@ -67,9 +67,6 @@ func Latest(ctx context.Context, client *http.Client, base string) (string, erro
 }
 
 func Fetch(ctx context.Context, client *http.Client, base, tag, goos, arch string) ([]byte, error) {
-	if !tagPattern.MatchString(tag) {
-		return nil, fmt.Errorf("invalid release tag")
-	}
 	ext := ".tar.gz"
 	binary := "cover"
 	if goos == "windows" {
@@ -77,6 +74,29 @@ func Fetch(ctx context.Context, client *http.Client, base, tag, goos, arch strin
 		binary = "cover.exe"
 	}
 	asset := "cover_" + strings.TrimPrefix(tag, "v") + "_" + goos + "_" + arch + ext
+	return fetch(ctx, client, base, tag, asset, binary, ext)
+}
+
+// FetchDesktop downloads the desktop application archive for a supported
+// release. Archives are published next to the CLI archives in the same release.
+func FetchDesktop(ctx context.Context, client *http.Client, base, tag, goos, arch string) ([]byte, error) {
+	if !((goos == "linux" || goos == "windows") && arch == "amd64") {
+		return nil, fmt.Errorf("desktop update is not published for %s/%s", goos, arch)
+	}
+	ext := ".tar.gz"
+	binary := "cover-desktop"
+	if goos == "windows" {
+		ext = ".zip"
+		binary = "cover-desktop.exe"
+	}
+	asset := "cover-desktop_" + strings.TrimPrefix(tag, "v") + "_" + goos + "_" + arch + ext
+	return fetch(ctx, client, base, tag, asset, binary, ext)
+}
+
+func fetch(ctx context.Context, client *http.Client, base, tag, asset, binary, ext string) ([]byte, error) {
+	if !tagPattern.MatchString(tag) {
+		return nil, fmt.Errorf("invalid release tag")
+	}
 	root := base + "/download/" + tag + "/"
 	checks, err := get(ctx, client, root+"checksums.txt", 1<<20)
 	if err != nil {
@@ -105,7 +125,6 @@ func Fetch(ctx context.Context, client *http.Client, base, tag, goos, arch strin
 	}
 	return extract(archive, binary, ext)
 }
-
 func extract(archive []byte, name, ext string) ([]byte, error) {
 	var result []byte
 	read := func(r io.Reader) error {

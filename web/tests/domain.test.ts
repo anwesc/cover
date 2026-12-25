@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { address, parseRules, mergeRules } from '../src/domain.ts'
+import { address, parseRules, mergeRules, newProvider } from '../src/domain.ts'
 
 test('client bases', () => {
   for (const protocol of ['responses', 'chat'] as const)
@@ -31,4 +31,11 @@ test('reject malformed imports atomically', () => {
     '[{"value":"x","regex":1}]',
   ])
     assert.throws(() => parseRules(value, true))
+})
+
+test('new provider defaults to saving its key', () => {
+  const p = newProvider('draft-id')
+  assert.equal(p.id, 'draft-id')
+  assert.equal(p.persist, true)
+  assert.equal(p.native, false)
 })

@@ -54,6 +54,8 @@ func (m *Manager) changeProvider(q request) error {
 	idx := slices.IndexFunc(c.Providers, func(v provider.Provider) bool { return v.ID == p.ID })
 	c.Providers = slices.Clone(c.Providers)
 	c.Refs = maps.Clone(c.Refs)
+	c.Proxies = slices.Clone(c.Proxies)
+	c.Tokens = maps.Clone(c.Tokens)
 	oldRef := c.Refs[p.ID]
 	delete(c.Refs, p.ID)
 	var key string
@@ -75,6 +77,7 @@ func (m *Manager) changeProvider(q request) error {
 		p.Persist = p.Persist && p.HasKey
 		if idx < 0 {
 			c.Providers = append(c.Providers, p)
+			c.addAutoProxy(p)
 		} else {
 			c.Providers[idx] = p
 		}

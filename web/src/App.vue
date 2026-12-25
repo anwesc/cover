@@ -25,14 +25,22 @@ import {
   LockKeyhole,
   ChevronRight,
   Settings2,
+  Power,
 } from 'lucide-vue-next';
 import DesktopSettings from './DesktopSettings.vue';
-import { bindDesktopEvents, readTheme, type Theme } from './desktop';
+import {
+  bindDesktopEvents,
+  readTheme,
+  type Preferences,
+  type Theme,
+  type UpdateInfo,
+} from './desktop';
 import Rules from './Rules.vue';
 import { api } from './api';
 import {
   protocols,
   address,
+  newProvider,
   type Provider,
   type ProxyConfig,
   type State,
@@ -48,10 +56,16 @@ const page = ref(0),
   online = ref(false),
   problem = ref('');
 const modal = ref<HTMLDialogElement>(),
+  autostartDialog = ref<HTMLDialogElement>(),
   toast = ref(''),
   warning = ref(false);
+const autostartPrefs = ref<Preferences>(),
+  autostartChoice = ref(true),
+  updateInfo = ref<UpdateInfo>(),
+  updateBusy = ref(false);
 let toastTimer: number,
   pollTimer: number,
+  updateTimer = 0,
   generation = 0;
 const state = ref<State>({
   providers: [],
@@ -66,6 +80,12 @@ const globalRules = ref<Rule[]>([]),
 const provider = ref<Provider>(),
   proxy = ref<ProxyConfig>(),
   key = ref('');
+const sessionOnly = computed({
+  get: () => !provider.value?.persist,
+  set: (value: boolean) => {
+    if (provider.value) provider.value.persist = !value
+  },
+})
 const clients: Record<string, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
@@ -217,11 +237,68 @@ if (desktop) {
     system.removeEventListener('change', applyTheme);
   });
 }
-onMounted(poll);
+onMounted(() => {
+  void poll();
+  if (desktop) {
+    void promptAutostart();
+    void refreshUpdate();
+    updateTimer = window.setInterval(() => void refreshUpdate(), 6 * 60 * 60 * 1000);
+  }
+});
 onUnmounted(() => {
   clearTimeout(pollTimer);
   clearTimeout(toastTimer);
+  clearInterval(updateTimer);
 });
+async function refreshUpdate() {
+  try {
+    updateInfo.value = await api<UpdateInfo>('updateCheck');
+  } catch {
+    // Update checks are opportunistic; retry on the next launch or interval.
+  }
+}
+async function installUpdate() {
+  const info = updateInfo.value;
+  if (!info?.available || updateBusy.value) return;
+  if (!confirm(`下载并安装 Cover ${info.latest}？安装完成后 Cover 会自动重启。`)) return;
+  updateBusy.value = true;
+  try {
+    await api('installUpdate');
+    notice('更新已下载并校验，Cover 即将重启');
+  } catch (e) {
+    updateBusy.value = false;
+    notice(`更新失败：${e}`, true);
+  }
+}
+async function promptAutostart() {
+  try {
+    const prefs = await api<Preferences>('preferences');
+    if (prefs.autostartPrompted) return;
+    autostartPrefs.value = prefs;
+    autostartChoice.value = true;
+    await nextTick();
+    if (!autostartDialog.value?.open) autostartDialog.value?.showModal();
+  } catch {
+    // The desktop settings page reports preference failures when opened.
+  }
+}
+async function confirmAutostart(enable: boolean) {
+  const prefs = autostartPrefs.value;
+  if (!prefs || busy.value) return;
+  busy.value = true;
+  try {
+    await api('savePreferences', {
+      preferences: { ...prefs, autostart: enable, autostartPrompted: true },
+    });
+    autostartDialog.value?.close();
+    autostartPrefs.value = undefined;
+    notice(enable ? '已开启登录时启动 Cover' : '已选择不自动启动');
+  } catch (e) {
+    notice(String(e), true);
+  } finally {
+    busy.value = false;
+  }
+}
 async function run(fn: () => Promise<void>) {
   if (busy.value) return;
   busy.value = true;
@@ -248,26 +325,21 @@ async function open(name: string) {
 function change(action: string, body: object, prompt = '') {
   if (prompt && !confirm(prompt)) return;
   run(async () => {
+    const before = state.value.proxies.length;
+    const wasEditing = editing.value;
     await api(action, body);
     close();
     await refresh(action === 'rules');
-    notice('操作成功');
+    notice(
+      action === 'provider' && !wasEditing && state.value.proxies.length > before
+        ? '供应商已保存，并自动创建对应代理'
+        : '操作成功',
+    );
   });
 }
 const uid = () => crypto.randomUUID().slice(0, 18);
 function editProvider(s?: Provider) {
-  provider.value = s
-    ? JSON.parse(JSON.stringify(s))
-    : {
-        id: uid(),
-        name: '',
-        protocol: 'responses',
-        url: '',
-        native: false,
-        models: [],
-        hasKey: false,
-        persist: false,
-      };
+  provider.value = s ? JSON.parse(JSON.stringify(s)) : newProvider(uid());
   open('provider');
 }
 function preset() {
@@ -283,6 +355,12 @@ function preset() {
   }
   s.models = [];
 }
+watch(
+  () => provider.value?.native,
+  (native, previous) => {
+    if (provider.value && previous === true && !native) provider.value.persist = true
+  },
+)
 function payload() {
   return { provider: provider.value, key: key.value };
 }
@@ -412,6 +490,16 @@ watch(page, () => window.scrollTo(0, 0));
     </header>
     <div v-if="problem" class="alert global-alert" role="alert">
       <TriangleAlert /><span>{{ problem }} · 将自动重试</span>
+    </div>
+    <div v-if="desktop && updateInfo?.available" class="alert update-alert" role="status">
+      <RefreshCw :class="{ spinning: updateBusy }" />
+      <span class="grow"
+        >发现新版本 <strong>{{ updateInfo.latest }}</strong
+        >（当前 {{ updateInfo.current }}）</span
+      >
+      <button class="soft" :disabled="updateBusy" @click="installUpdate">
+        {{ updateBusy ? '正在更新…' : '下载并安装' }}
+      </button>
     </div>
     <section class="page-head">
       <div class="heading-copy">
@@ -782,6 +870,30 @@ watch(page, () => window.scrollTo(0, 0));
       </template>
     </fieldset>
   </main>
+  <dialog
+    ref="autostartDialog"
+    class="autostart-dialog"
+    @cancel.prevent
+  >
+    <div class="dialog-head">
+      <i class="dialog-icon" aria-hidden="true"><Power /></i>
+      <div class="grow">
+        <h2>登录时自动启动 Cover？</h2>
+        <small class="dialog-sub">首次启动确认 · 之后可在桌面设置中更改</small>
+      </div>
+    </div>
+    <p class="autostart-copy">
+      开启后，登录系统时会自动运行 Cover 并继续提供本地代理。
+    </p>
+    <label class="check-line">
+      <input type="checkbox" v-model="autostartChoice" :disabled="busy" />
+      <span>登录时启动 Cover（已为你默认勾选）</span>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" :disabled="busy" @click="confirmAutostart(false)">暂不开启</button>
+      <button class="primary" :disabled="busy" @click="confirmAutostart(autostartChoice)">确认</button>
+    </div>
+  </dialog>
   <dialog ref="modal" @cancel.prevent="!busy && close()">
     <div class="dialog-head">
       <i class="dialog-icon" aria-hidden="true">
@@ -873,9 +985,12 @@ watch(page, () => window.scrollTo(0, 0));
               />
             </label>
             <label class="check-line">
-              <input type="checkbox" v-model="provider.persist" />
-              <span>保存至系统凭据库（默认仅本次会话）</span>
+              <input type="checkbox" v-model="sessionOnly" />
+              <span>仅本次会话生效（不保存至系统凭据库）</span>
             </label>
+            <small class="field-hint">
+              默认保存到系统凭据库，重启后仍可使用；勾选后密钥只在本次运行期间保留。
+            </small>
             <div class="models-row">
               <button type="button" @click="models" :disabled="!provider.url">
                 <RefreshCw />获取模型
@@ -887,6 +1002,7 @@ watch(page, () => window.scrollTo(0, 0));
             <div v-if="provider.models.length" class="model-list">
               {{ provider.models.join('、') }}
             </div>
+            <small class="field-hint">保存新供应商后会创建一个同源代理；自定义供应商需先填写至少一个模型。</small>
           </template>
           <div v-else class="native-note">
             <ShieldCheck />
