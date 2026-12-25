@@ -50,7 +50,7 @@ func (m *Manager) state() result {
 	if !slices.Contains(dshProfiles, dshProfile) {
 		dshProfiles = append(dshProfiles, dshProfile)
 	}
-	return result{"providers": providers, "proxies": m.cfg.Proxies, "rules": m.cfg.Rules, "status": states, "agents": agent.Detect(), "clients": agent.ActiveBindings(m.dir), "subscriptions": m.cfg.Subscriptions, "dshProfile": dshProfile, "dshProfiles": dshProfiles, "dshBoundProfile": agent.DSHBoundProfile(m.dir)}
+	return result{"providers": providers, "proxies": m.cfg.Proxies, "rules": m.cfg.Rules, "status": states, "agents": agent.DetectClients(), "clients": agent.ActiveBindings(m.dir), "subscriptions": m.cfg.Subscriptions, "dshProfile": dshProfile, "dshProfiles": dshProfiles, "dshBoundProfile": agent.DSHBoundProfile(m.dir)}
 }
 
 // bindingFor turns a configured proxy into the reversible client binding passed

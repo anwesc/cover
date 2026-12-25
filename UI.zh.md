@@ -15,7 +15,7 @@ Copilot CLI 的模型条目会写 `name` 显示名（`Cover · 代理名 · 模�
 
 VS Code Copilot Chat 使用独立文件 `chatLanguageModels.json`（Windows：`%APPDATA%\Code\User\chatLanguageModels.json`，可用 `COVER_VSCODE_USER_DIR` 覆盖用户目录）。接入会追加 `vendor: customendpoint` 的 provider group，模型名是 `Cover · 代理名 · 模型名`。为避免依赖 VS Code SecretStorage，本地令牌写在模型的 `requestHeaders` 中（`X-Cover-Token`），并随文件以 0600 权限保存；不会写 `apiKey`。接入后在 Copilot Chat 的模型选择器中选择，必要时重新加载 VS Code 窗口。token 上限默认 128000 输入 / 16000 输出；若原文件有同 id 模型，会沿用其上下文窗口与最大输出。Claude Code 写入 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 和 `model`；`/model` 的自动发现默认关闭且只收含 `claude`/`anthropic` 的 ID，`deepseek-flash` 不会出现在自动列表里，但会作为新会话默认模型；手动切换用 `/model deepseek-flash` 或 `claude --model deepseek-flash`。
 
-桌面端通过事件即时同步托盘操作后的界面状态。代理页顶部是「全部代理」和 Agent 分组页签（Codex / Claude Code / DSH Desktop / DSH Web / Copilot CLI / VS Code Copilot Chat），单行横向滚动、不再换行。右侧「显示」菜单可以勾选要显示的 Agent 分组（保存在当前浏览器 / WebView 的 localStorage）。全部代理页负责启动、停止和编辑；Agent 页列出该客户端当前绑定的代理，以及可接入的兼容代理，并提供预览、接入、解除、启动和恢复原始配置。
+桌面端通过事件即时同步托盘操作后的界面状态。客户端徽标的“已检测到客户端”会检查 PATH 可执行文件和真实安装证据：Windows 上还会识别商店版 Codex（Appx 包注册）以及卸载注册表中指向有效 exe 的 DeepSeek Harness 安装。不会仅因 `~/.claude`、`~/.codex` 等配置目录存在就判定已安装。鼠标悬停可看检测依据；启动客户端仍需要 PATH 中有可执行命令。代理页顶部是「全部代理」和 Agent 分组页签（Codex / Claude Code / DSH Desktop / DSH Web / Copilot CLI / VS Code Copilot Chat），单行横向滚动、不再换行。右侧「显示」菜单可以勾选要显示的 Agent 分组（保存在当前浏览器 / WebView 的 localStorage）。全部代理页负责启动、停止和编辑；Agent 页列出该客户端当前绑定的代理，以及可接入的兼容代理，并提供预览、接入、解除、启动和恢复原始配置。
 
 - Codex / Claude Code 是单槽：同时只指向一个代理，接入另一个会切换；旧代理仍可被其他客户端使用。
 - Copilot CLI / VS Code Copilot Chat / DSH Desktop / DSH Web 是多槽：同一代理可被多个兼容客户端同时接入，一个客户端也可以有多个 Cover 代理；DSH 的 Desktop 和 Web 是各自独立的绑定，不再共享一个 profile 下拉。

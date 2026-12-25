@@ -25,6 +25,15 @@ func Detect() map[string]string {
 	return found
 }
 
+// DetectClients augments PATH executables with actual installation evidence on
+// Windows (Appx package registration / uninstall registry). Configuration
+// directories alone are not installation evidence.
+func DetectClients() map[string]string {
+	found := Detect()
+	addInstalledClientEvidence(found)
+	return found
+}
+
 func launch(dir string, b Binding) (string, error) {
 	path := Detect()[b.Agent]
 	if path == "" {

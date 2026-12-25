@@ -217,14 +217,14 @@ function agentDescription(agent: string) {
   if (agent === 'dsh') return '旧版共享 profile 的 DeepSeek Harness 接入。解除后可按 Desktop / Web 分别接入。';
   return agentDescriptions[agent] || '';
 }
+function agentEvidence(agent: string) {
+  return agent.startsWith('dsh-') || agent === 'dsh' ? state.value.agents.dsh || '' : state.value.agents[agent] || '';
+}
 function agentDetected(agent: string) {
-  return agent.startsWith('dsh-') || agent === 'dsh' ? !!state.value.agents.dsh : !!state.value.agents[agent];
+  return !!agentEvidence(agent);
 }
 function agentDetectText(agent: string) {
-  if (agentDetected(agent)) return '已检测到客户端';
-  if (agent === 'vscode-copilot') return '未检测到 VS Code 用户目录';
-  if (agent.startsWith('dsh-') || agent === 'dsh') return '未在 PATH 检测到 dsh';
-  return '未在 PATH 检测到命令行';
+  return agentDetected(agent) ? '已检测到客户端' : '未检测到客户端';
 }
 function canLaunch(agent: string) {
   return agent !== 'vscode-copilot' && !agent.startsWith('dsh-');
@@ -358,6 +358,8 @@ async function refresh(reset = false) {
     }
     if (!data.proxies.length) agentView.value = 'all';
     state.value = data;
+    syncAgentClients(data.dshProfiles, (data.clients.dsh || []).length > 0);
+    if (agentView.value !== 'all' && !(agentView.value in clients)) agentView.value = 'all';
     online.value = true;
     problem.value = '';
   } catch (e) {
@@ -1152,7 +1154,7 @@ watch(page, () => window.scrollTo(0, 0));
                 </div>
                 <p class="entity-note">{{ agentDescription(agentView) }}</p>
               </div>
-              <span class="badge" :class="{ ok: agentDetected(agentView) }">{{ agentDetectText(agentView) }}</span>
+              <span class="badge" :class="{ ok: agentDetected(agentView) }" :title="agentDetected(agentView) ? '检测到：' + agentEvidence(agentView) : '未在 PATH 或常见配置目录找到客户端'">{{ agentDetectText(agentView) }}</span>
             </header>
             <div class="agent-section-head">
               <h3>当前接入</h3>
