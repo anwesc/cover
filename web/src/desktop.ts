@@ -2,13 +2,18 @@ export type Theme = 'system' | 'light' | 'dark'
 
 export type UpdateInfo = {
   current: string
+  commit?: string
+  date?: string
   latest?: string
+  source?: string
   available: boolean
 }
 
 export interface Preferences {
   autostart: boolean
   autostartPrompted?: boolean
+  updateChannel?: 'stable' | 'prerelease'
+  updateSources?: string[]
   hidden: boolean
   hideOnClose: boolean
   notifications: boolean

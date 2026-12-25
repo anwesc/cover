@@ -18,3 +18,31 @@ func TestDevelopmentUpdateCheckIsLocal(t *testing.T) {
 		t.Fatal("development build tried to install an update")
 	}
 }
+func TestUpdateSourceNormalization(t *testing.T) {
+	cases := map[string]string{
+		"anwesc/cover":                    "https://github.com/anwesc/cover/releases",
+		"https://github.com/anwesc/cover": "https://github.com/anwesc/cover/releases",
+		"https://mirror.example/cover":    "https://mirror.example/cover/releases",
+	}
+	for in, want := range cases {
+		got, err := normalizeUpdateSource(in)
+		if err != nil || got != want {
+			t.Fatalf("normalize %q = %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "owner", "http://github.com/a/b", "https://u:p@example.com/releases", "https://example.com/releases?x=1"} {
+		if _, err := normalizeUpdateSource(bad); err == nil {
+			t.Fatalf("accepted bad source %q", bad)
+		}
+	}
+}
+func TestConfiguredUpdateSources(t *testing.T) {
+	got, err := configuredUpdateSources(preferences{UpdateSources: []string{"anwesc/cover", "https://mirror.example/cover"}})
+	if err != nil || len(got) != 2 || got[0] != "https://github.com/anwesc/cover/releases" || got[1] != "https://mirror.example/cover/releases" {
+		t.Fatalf("sources = %v, %v", got, err)
+	}
+	base, err := configuredUpdateSources(preferences{})
+	if err != nil || len(base) != 1 || base[0] != "https://github.com/"+updateRepository+"/releases" {
+		t.Fatalf("default source = %v, %v", base, err)
+	}
+}

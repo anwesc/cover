@@ -22,6 +22,7 @@ import (
 type Options struct {
 	URL, Protocol, Model, Key, Token string
 	Native, Strict                   bool
+	DropVerbosity                    bool
 	Rules                            []Rule
 	Hit                              func()
 }
@@ -199,6 +200,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		policy = "block"
+	}
+	if h.o.DropVerbosity && h.o.Protocol == "responses" {
+		if text, ok := obj["text"].(map[string]any); ok {
+			delete(text, "verbosity")
+			if len(text) == 0 {
+				delete(obj, "text")
+			}
+		}
 	}
 	model, _ := obj["model"].(string)
 	if h.o.Model != "" {

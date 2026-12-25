@@ -13,10 +13,13 @@ import (
 )
 
 type request struct {
-	Action, ID, Key, Text, Agent string
-	Provider                     provider.Provider
-	Proxy                        Proxy
-	Rules                        []proxy.Rule
+	Action, ID, Key, Text, Agent, Protocol string
+	Subscription                           RuleSubscription
+	Force                                  bool
+	DropVerbosity                          bool
+	Provider                               provider.Provider
+	Proxy                                  Proxy
+	Rules                                  []proxy.Rule
 }
 type result map[string]any
 
@@ -35,8 +38,77 @@ func (m *Manager) state() result {
 	providers := slices.Clone(m.cfg.Providers)
 	for j, p := range providers {
 		providers[j].HasKey = m.keys[p.ID] != ""
+		if len(providers[j].Protocols) == 0 {
+			providers[j].Protocols = p.Endpoints()
+		}
 	}
-	return result{"providers": providers, "proxies": m.cfg.Proxies, "rules": m.cfg.Rules, "status": states, "agents": agent.Detect()}
+	return result{"providers": providers, "proxies": m.cfg.Proxies, "rules": m.cfg.Rules, "status": states, "agents": agent.Detect(), "clients": agent.ActiveBindings(m.dir), "subscriptions": m.cfg.Subscriptions}
+}
+
+// bindingFor turns a configured proxy into the reversible client binding passed
+// to uiagent. Multiple bindings share this shape and remain independent.
+func (m *Manager) bindingFor(agentName string, p Proxy, v provider.Provider) (agent.Binding, error) {
+	protocol := p.Protocol
+	if protocol == "" {
+		protocol = v.Protocol
+	}
+	ep, ok := v.EndpointFor(protocol)
+	if !ok {
+		return agent.Binding{}, errors.New("代理协议未在供应商中配置")
+	}
+	token := m.cfg.Tokens[p.ID]
+	if ep.Native {
+		token = ""
+	}
+	if (agentName == "codex" && protocol != "responses") || (agentName == "claude" && protocol != "messages") || (ep.Native && agentName != "codex" && agentName != "claude") {
+		return agent.Binding{}, errors.New("客户端与代理协议不匹配")
+	}
+	return agent.Binding{Agent: agentName, ID: p.ID, Name: p.Name, Model: p.Model, Protocol: protocol, Token: token, Port: p.Port, Native: ep.Native}, nil
+}
+
+func (m *Manager) bindingsFor(agentName string, ids []string) ([]agent.Binding, error) {
+	out := make([]agent.Binding, 0, len(ids))
+	for _, id := range ids {
+		p, ok := m.cfg.proxy(id)
+		if !ok {
+			return nil, errors.New("绑定引用了不存在的代理")
+		}
+		v, _ := m.cfg.provider(p.Provider)
+		b, err := m.bindingFor(agentName, p, v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func runAgentBindings(dir, action, agentName string, bindings []agent.Binding, force bool) (string, error) {
+	if force {
+		return agent.RunBindingsForce(dir, action, agentName, bindings)
+	}
+	return agent.RunBindings(dir, action, agentName, bindings)
+}
+
+func (m *Manager) unbind(agentName, proxyID string, force bool) (string, error) {
+	ids := append([]string(nil), agent.ActiveBindings(m.dir)[agentName]...)
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != proxyID {
+			kept = append(kept, id)
+		}
+	}
+	if len(kept) == len(ids) {
+		return "", errors.New("该代理没有接入此客户端")
+	}
+	if len(kept) == 0 {
+		return runAgentBindings(m.dir, "restore", agentName, nil, force)
+	}
+	bs, err := m.bindingsFor(agentName, kept)
+	if err != nil {
+		return "", err
+	}
+	return runAgentBindings(m.dir, "apply", agentName, bs, force)
 }
 
 func (m *Manager) changeProvider(q request) error {
@@ -49,6 +121,15 @@ func (m *Manager) changeProvider(q request) error {
 	for _, x := range c.Proxies {
 		if x.Provider == p.ID && (remove || m.running[x.ID] != nil) {
 			return errors.New("请先停止关联代理；删除供应商前须解除所有关联")
+		}
+	}
+	if !remove {
+		for _, ids := range agent.ActiveBindings(m.dir) {
+			for _, x := range c.Proxies {
+				if x.Provider == p.ID && slices.Contains(ids, x.ID) {
+					return errors.New("请先解除关联代理的客户端接入")
+				}
+			}
 		}
 	}
 	idx := slices.IndexFunc(c.Providers, func(v provider.Provider) bool { return v.ID == p.ID })
@@ -68,6 +149,10 @@ func (m *Manager) changeProvider(q request) error {
 		if err := provider.Validate(p); err != nil {
 			return err
 		}
+		if len(p.Protocols) > 0 {
+			first := p.Protocols[0]
+			p.Protocol, p.URL, p.Native, p.Models = first.Protocol, first.URL, first.Native, first.Models
+		}
 		var err error
 		key, err = m.key(p, q.Key)
 		if err != nil {
@@ -77,10 +162,10 @@ func (m *Manager) changeProvider(q request) error {
 		p.Persist = p.Persist && p.HasKey
 		if idx < 0 {
 			c.Providers = append(c.Providers, p)
-			c.addAutoProxy(p)
 		} else {
 			c.Providers[idx] = p
 		}
+		c.addAutoProxies(p)
 		if err := c.validate(); err != nil {
 			return err
 		}
@@ -124,6 +209,12 @@ func (m *Manager) changeProxy(q request) error {
 	if m.running[p.ID] != nil {
 		return errors.New("请先停止代理")
 	}
+	for _, ids := range agent.ActiveBindings(m.dir) {
+		if slices.Contains(ids, p.ID) {
+			return errors.New("请先移除该代理的客户端接入")
+		}
+	}
+
 	c := m.cfg
 	c.Proxies = slices.Clone(c.Proxies)
 	c.Tokens = maps.Clone(c.Tokens)
@@ -151,16 +242,27 @@ func (m *Manager) changeProxy(q request) error {
 }
 
 func (m *Manager) execute(ctx context.Context, q request) (result, error) {
+	if q.Action == "syncSubscription" {
+		msg, e := m.syncSubscription(ctx, q.ID)
+		return result{"message": msg}, e
+	}
+	if q.Action == "syncSubscriptions" {
+		return result{}, m.syncDueSubscriptions(ctx)
+	}
 	if q.Action == "models" {
+		p := q.Provider
+		if q.Protocol != "" {
+			p.Protocol = q.Protocol
+		}
 		m.mu.Lock()
-		k, e := m.key(q.Provider, q.Key)
+		k, e := m.key(p, q.Key)
 		m.mu.Unlock()
 		if e != nil {
 			return nil, e
 		}
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		models, e := provider.Models(ctx, q.Provider, k)
+		models, e := provider.Models(ctx, p, k)
 		return result{"models": models}, e
 	}
 	if q.Action == "test" {
@@ -181,14 +283,29 @@ func (m *Manager) execute(ctx context.Context, q request) (result, error) {
 		return result{}, m.changeProxy(q)
 	case "rules":
 		return result{}, m.updateRules(q.Rules)
+	case "dropVerbosity":
+		return result{}, m.setDropVerbosity(q.ID, q.DropVerbosity)
+	case "subscription", "deleteSubscription":
+		return result{}, m.changeSubscription(q)
+	case "applySubscription":
+		return result{}, m.applySubscription(q.ID)
+	case "discardSubscription":
+		return result{}, m.discardSubscription(q.ID)
+	case "rollbackSubscription":
+		return result{}, m.rollbackSubscription(q.ID)
+	}
+	if q.Action == "unbind" {
+		msg, err := m.unbind(q.Agent, q.ID, q.Force)
+		return result{"message": msg}, err
 	}
 	p, ok := m.cfg.proxy(q.ID)
 	if !ok {
 		return nil, errors.New("找不到代理")
 	}
 	v, _ := m.cfg.provider(p.Provider)
+	ep, _, ok := m.cfg.proxyEndpoint(p)
 	token := m.cfg.Tokens[p.ID]
-	if v.Native {
+	if ok && ep.Native {
 		token = ""
 	}
 	switch q.Action {
@@ -206,17 +323,55 @@ func (m *Manager) execute(ctx context.Context, q request) (result, error) {
 			m.failures[p.ID] = err.Error()
 		}
 		return result{}, err
-	case "preview", "apply", "restore", "launch":
-		if q.Action != "restore" {
-			if (q.Agent == "codex" && v.Protocol != "responses") || (q.Agent == "claude" && v.Protocol != "messages") || (v.Native && q.Agent != "codex" && q.Agent != "claude") {
-				return nil, errors.New("客户端与代理协议不匹配")
-			}
-			if q.Action != "preview" && (m.running[p.ID] == nil || m.running[p.ID].down.Load()) {
-				return nil, errors.New("请先启动代理")
-			}
+	case "restore":
+		msg, err := runAgentBindings(m.dir, "restore", q.Agent, nil, q.Force)
+		return result{"message": msg}, err
+	case "preview", "apply":
+		if _, err := m.bindingFor(q.Agent, p, v); err != nil {
+			return nil, err
 		}
-		msg, err := agent.Run(m.dir, q.Action, agent.Binding{ID: p.ID, Agent: q.Agent, Model: p.Model, Protocol: v.Protocol, Token: token, Port: p.Port, Native: v.Native})
+		if q.Action != "preview" && (m.running[p.ID] == nil || m.running[p.ID].down.Load()) {
+			return nil, errors.New("请先启动代理")
+		}
+		ids := append([]string(nil), agent.ActiveBindings(m.dir)[q.Agent]...)
+		if agent.SingleSlot(q.Agent) {
+			ids = []string{q.ID}
+		} else if !slices.Contains(ids, q.ID) {
+			ids = append(ids, q.ID)
+		}
+		bindings, err := m.bindingsFor(q.Agent, ids)
+		if err != nil {
+			return nil, err
+		}
+		msg, err := runAgentBindings(m.dir, q.Action, q.Agent, bindings, q.Force)
+		return result{"message": msg}, err
+	case "launch":
+		b, err := m.bindingFor(q.Agent, p, v)
+		if err != nil {
+			return nil, err
+		}
+		msg, err := agent.Run(m.dir, "launch", b)
 		return result{"message": msg}, err
 	}
 	return nil, errors.New("未知操作")
+}
+
+func (m *Manager) setDropVerbosity(id string, drop bool) error {
+	c := m.cfg
+	c.Proxies = slices.Clone(c.Proxies)
+	idx := slices.IndexFunc(c.Proxies, func(p Proxy) bool { return p.ID == id })
+	if idx < 0 {
+		return errors.New("找不到代理")
+	}
+	if c.Proxies[idx].DropVerbosity == drop {
+		return nil
+	}
+	if drop && c.Proxies[idx].Protocol != "responses" {
+		return errors.New("仅 Responses 代理兼容 text.verbosity")
+	}
+	c.Proxies[idx].DropVerbosity = drop
+	if err := m.save(c); err != nil {
+		return err
+	}
+	return m.refreshRuleHandlers()
 }

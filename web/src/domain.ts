@@ -5,6 +5,13 @@ export const protocols = {
 }
 export type Protocol = keyof typeof protocols
 export type Rule = { value: string; regex: boolean; ignoreCase: boolean }
+export type ProviderEndpoint = {
+  protocol: Protocol
+  url: string
+  models: string[]
+  native: boolean
+}
+
 export type Provider = {
   id: string
   name: string
@@ -12,6 +19,9 @@ export type Provider = {
   protocol: Protocol
   native: boolean
   models: string[]
+  protocols: ProviderEndpoint[]
+  sharedUrl?: boolean
+  sharedModels?: boolean
   hasKey: boolean
   persist: boolean
 }
@@ -27,6 +37,9 @@ export function newProvider(id: string): Provider {
     hasKey: false,
     // Saving to the OS credential store is opt-out, not opt-in.
     persist: true,
+    protocols: [{ protocol: 'responses', url: '', models: [], native: false }],
+    sharedUrl: false,
+    sharedModels: false,
   }
 }
 
@@ -34,12 +47,34 @@ export type ProxyConfig = {
   id: string
   name: string
   provider: string
+  protocol: Protocol
+  dropVerbosity?: boolean
   model: string
   port: number
   rules: Rule[]
   auto: boolean
   strict: boolean
 }
+export type RuleSubscription = {
+  id: string
+  name: string
+  url: string
+  enabled: boolean
+  intervalHours: number
+  autoApply: boolean
+  etag?: string
+  lastChecked?: number
+  lastSuccess?: number
+  lastError?: string
+  revision?: string
+  rules: Rule[]
+  previousRules?: Rule[]
+  previousRevision?: string
+  hasPending?: boolean
+  pending?: Rule[]
+  pendingRevision?: string
+}
+
 export type Status = {
   running: boolean
   requests: number
@@ -51,8 +86,10 @@ export type State = {
   providers: Provider[]
   proxies: ProxyConfig[]
   rules: Rule[]
+  subscriptions: RuleSubscription[]
   status: Record<string, Status>
   agents: Record<string, string>
+  clients: Record<string, string[]>
 }
 
 export function address(port: number, protocol?: Protocol) {

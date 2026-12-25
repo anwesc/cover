@@ -57,3 +57,38 @@ func TestExistingAutostartDoesNotPrompt(t *testing.T) {
 		t.Fatalf("enabled OS login entry should count as already confirmed: %+v", s.current.preferences)
 	}
 }
+func TestUpdatePreferencesPersistAndValidate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "desktop.json")
+	s := store{enabled: func() (bool, error) { return false, nil }}
+	if err := s.load(path, true); err != nil {
+		t.Fatal(err)
+	}
+	if s.current.UpdateChannel != "stable" {
+		t.Fatalf("default channel = %q", s.current.UpdateChannel)
+	}
+	p := s.current.preferences
+	p.UpdateChannel = "prerelease"
+	p.UpdateSources = []string{"anwesc/cover", "https://mirror.example/cover/releases"}
+	if err := s.save(p); err != nil {
+		t.Fatal(err)
+	}
+	again := store{enabled: func() (bool, error) { return false, nil }}
+	if err := again.load(path, true); err != nil {
+		t.Fatal(err)
+	}
+	got := again.current.preferences
+	if got.UpdateChannel != "prerelease" || len(got.UpdateSources) != 2 || got.UpdateSources[0] != "https://github.com/anwesc/cover/releases" {
+		t.Fatalf("persisted update prefs = %+v", got)
+	}
+	bad := p
+	bad.UpdateSources = []string{"http://insecure.example/rules"}
+	if err := s.save(bad); err == nil {
+		t.Fatal("accepted insecure update source")
+	}
+	bad = p
+	bad.UpdateChannel = "nightly"
+	if err := s.save(bad); err == nil {
+		t.Fatal("accepted unknown update channel")
+	}
+}

@@ -1,6 +1,12 @@
 package update
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestNewer(t *testing.T) {
 	cases := []struct {
@@ -24,5 +30,24 @@ func TestNewer(t *testing.T) {
 		if _, err := Newer(bad, "0.3.0"); err == nil {
 			t.Fatalf("accepted invalid version %q", bad)
 		}
+	}
+}
+func TestCheckChannelPrerelease(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/cover/releases" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `[{"tag_name":"v9.9.9","draft":true},{"tag_name":"v0.5.0-beta.1","draft":false}]`)
+	}))
+	defer server.Close()
+	old := githubReleaseAPI
+	githubReleaseAPI = server.URL
+	defer func() { githubReleaseAPI = old }()
+	tag, available, err := CheckChannel(context.Background(), server.Client(), "https://github.com/acme/cover/releases", "0.4.0", "prerelease")
+	if err != nil || tag != "v0.5.0-beta.1" || !available {
+		t.Fatalf("CheckChannel = %q, %v, %v", tag, available, err)
+	}
+	if _, _, err = CheckChannel(context.Background(), server.Client(), "https://github.com/acme/cover/releases", "0.4.0", "nightly"); err == nil {
+		t.Fatal("unknown channel accepted")
 	}
 }

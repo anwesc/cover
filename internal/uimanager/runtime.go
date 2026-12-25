@@ -60,12 +60,16 @@ func (i *instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) build(p Proxy, rules []proxy.Rule, i *instance) (http.Handler, error) {
-	v, _ := m.cfg.provider(p.Provider)
+	ep, v, ok := m.cfg.proxyEndpoint(p)
+	if !ok {
+		return nil, errors.New("代理协议未在供应商中配置")
+	}
 	key, err := m.key(v, "")
 	if err != nil {
 		return nil, err
 	}
-	return proxy.New(proxy.Options{URL: v.URL, Protocol: v.Protocol, Model: p.Model, Key: key, Token: m.cfg.Tokens[p.ID], Native: v.Native, Strict: p.Strict, Rules: slices.Concat(rules, p.Rules), Hit: func() { i.hits.Add(1) }})
+	effective := m.cfg.effectiveRulesWith(rules)
+	return proxy.New(proxy.Options{URL: ep.URL, Protocol: ep.Protocol, Model: p.Model, Key: key, Token: m.cfg.Tokens[p.ID], Native: ep.Native, Strict: p.Strict, DropVerbosity: p.DropVerbosity, Rules: slices.Concat(effective, p.Rules), Hit: func() { i.hits.Add(1) }})
 }
 
 func (m *Manager) start(p Proxy) error {

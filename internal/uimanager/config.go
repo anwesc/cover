@@ -20,20 +20,23 @@ import (
 )
 
 type Proxy struct {
-	ID       string       `json:"id"`
-	Name     string       `json:"name"`
-	Provider string       `json:"provider"`
-	Model    string       `json:"model"`
-	Port     int          `json:"port"`
-	Rules    []proxy.Rule `json:"rules"`
-	Auto     bool         `json:"auto"`
-	Strict   bool         `json:"strict"`
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	Provider      string       `json:"provider"`
+	Protocol      string       `json:"protocol,omitempty"`
+	DropVerbosity bool         `json:"dropVerbosity,omitempty"`
+	Model         string       `json:"model"`
+	Port          int          `json:"port"`
+	Rules         []proxy.Rule `json:"rules"`
+	Auto          bool         `json:"auto"`
+	Strict        bool         `json:"strict"`
 }
 
 type config struct {
-	Providers []provider.Provider `json:"providers"`
-	Proxies   []Proxy             `json:"proxies"`
-	Rules     []proxy.Rule        `json:"rules"`
+	Providers     []provider.Provider `json:"providers"`
+	Proxies       []Proxy             `json:"proxies"`
+	Rules         []proxy.Rule        `json:"rules"`
+	Subscriptions []RuleSubscription  `json:"subscriptions,omitempty"`
 	// Random credential references, never upstream API keys.
 	Refs   map[string]string `json:"refs"`
 	Tokens map[string]string `json:"tokens"`
@@ -43,6 +46,10 @@ type config struct {
 	// DefaultProxiesSeeded records the one-time backfill of proxies for the built-in
 	// account providers. It is separate so existing installs receive them once too.
 	DefaultProxiesSeeded bool `json:"defaultProxiesSeeded,omitempty"`
+	// ProtocolProxiesSeeded records the one-time backfill of default proxies for
+	// providers that already existed with multiple protocols. Later deletions
+	// must not make them reappear.
+	ProtocolProxiesSeeded bool `json:"protocolProxiesSeeded,omitempty"`
 }
 
 type Manager struct {
@@ -75,45 +82,102 @@ func (c config) proxy(id string) (Proxy, bool) {
 	return Proxy{}, false
 }
 
-// addAutoProxy appends a default, stopped proxy for a provider once. Custom
-// providers need a known model; account-login providers can pass the model through.
-func (c *config) addAutoProxy(p provider.Provider) (Proxy, bool) {
-	if !p.Native && len(p.Models) == 0 {
-		return Proxy{}, false
-	}
+// addAutoProxies creates a default stopped proxy for each usable protocol
+// (known model or native login pass-through) that does not already have a
+// proxy for this provider. It runs on every provider save, so newly added
+// protocols get a default proxy without duplicating existing protocols.
+func (c *config) addAutoProxies(p provider.Provider) []Proxy {
+	usedProtocol := map[string]bool{}
 	for _, q := range c.Proxies {
-		if q.Provider == p.ID {
-			return Proxy{}, false
+		if q.Provider != p.ID {
+			continue
+		}
+		protocol := q.Protocol
+		if protocol == "" {
+			protocol = p.Protocol
+		}
+		usedProtocol[protocol] = true
+	}
+	var eligible []provider.Endpoint
+	for _, ep := range p.Endpoints() {
+		if (ep.Native || len(ep.Models) > 0) && !usedProtocol[ep.Protocol] {
+			eligible = append(eligible, ep)
 		}
 	}
-	used := map[int]bool{}
-	for _, q := range c.Proxies {
-		used[q.Port] = true
+	if len(eligible) == 0 {
+		return nil
 	}
-	port := 0
-	for candidate := 8787; candidate <= 65535; candidate++ {
-		if !used[candidate] {
-			port = candidate
+	usableCount := 0
+	for _, ep := range p.Endpoints() {
+		if ep.Native || len(ep.Models) > 0 {
+			usableCount++
+		}
+	}
+	usedPorts := map[int]bool{}
+	for _, q := range c.Proxies {
+		usedPorts[q.Port] = true
+	}
+	nextPort := 8787
+	added := make([]Proxy, 0, len(eligible))
+	for _, ep := range eligible {
+		port := 0
+		for candidate := nextPort; candidate <= 65535; candidate++ {
+			if !usedPorts[candidate] {
+				port = candidate
+				nextPort = candidate + 1
+				break
+			}
+		}
+		if port == 0 {
 			break
 		}
-	}
-	if port == 0 {
-		return Proxy{}, false
-	}
-	id := ""
-	for {
-		id = "auto-" + secret()[:12]
-		if _, exists := c.proxy(id); !exists {
-			break
+		usedPorts[port] = true
+		id := ""
+		for {
+			id = "auto-" + secret()[:12]
+			if _, exists := c.proxy(id); !exists {
+				break
+			}
 		}
+		name := p.Name + " 代理"
+		if usableCount > 1 {
+			name = p.Name + " · " + autoProxyProtocolName(ep.Protocol)
+		}
+		q := Proxy{ID: id, Name: name, Provider: p.ID, Protocol: ep.Protocol, Port: port, Rules: []proxy.Rule{}, Strict: true}
+		if len(ep.Models) > 0 {
+			q.Model = ep.Models[0]
+		}
+		c.Proxies = append(c.Proxies, q)
+		c.Tokens[id] = "cover_local_" + secret()
+		added = append(added, q)
 	}
-	q := Proxy{ID: id, Name: p.Name + " 代理", Provider: p.ID, Port: port, Rules: []proxy.Rule{}, Strict: true}
-	if !p.Native {
-		q.Model = p.Models[0]
+	return added
+}
+
+func autoProxyProtocolName(protocol string) string {
+	switch protocol {
+	case "responses":
+		return "Responses"
+	case "chat":
+		return "Chat"
+	case "messages":
+		return "Messages"
+	default:
+		return protocol
 	}
-	c.Proxies = append(c.Proxies, q)
-	c.Tokens[id] = "cover_local_" + secret()
-	return q, true
+}
+
+func (c config) proxyEndpoint(p Proxy) (provider.Endpoint, provider.Provider, bool) {
+	v, ok := c.provider(p.Provider)
+	if !ok {
+		return provider.Endpoint{}, provider.Provider{}, false
+	}
+	protocol := p.Protocol
+	if protocol == "" {
+		protocol = v.Protocol
+	}
+	ep, ok := v.EndpointFor(protocol)
+	return ep, v, ok
 }
 
 func validateRules(r []proxy.Rule) error {
@@ -132,6 +196,16 @@ func validateRules(r []proxy.Rule) error {
 func (c config) validate() error {
 	if err := validateRules(c.Rules); err != nil {
 		return err
+	}
+	subIDs := map[string]bool{}
+	for _, sub := range c.Subscriptions {
+		if subIDs[sub.ID] {
+			return errors.New("订阅 ID 重复")
+		}
+		subIDs[sub.ID] = true
+		if err := validateSubscription(sub); err != nil {
+			return err
+		}
 	}
 	ids := map[string]bool{}
 	for _, p := range c.Providers {
@@ -159,11 +233,11 @@ func (c config) validate() error {
 			return errors.New("代理端口重复或不在 1024–65535 范围")
 		}
 		ports[p.Port] = true
-		v, ok := c.provider(p.Provider)
+		ep, _, ok := c.proxyEndpoint(p)
 		if !ok {
-			return errors.New("代理引用了不存在的供应商")
+			return errors.New("代理协议未在供应商中配置")
 		}
-		if !v.Native && strings.TrimSpace(p.Model) == "" {
+		if !ep.Native && strings.TrimSpace(p.Model) == "" {
 			return errors.New("自定义代理需要模型 ID")
 		}
 		if err := validateRules(slices.Concat(c.Rules, p.Rules)); err != nil {
@@ -212,10 +286,26 @@ func Open(dir string) (*Manager, error) {
 	if !c.DefaultProxiesSeeded {
 		for _, preset := range accountProviders() {
 			if p, exists := c.provider(preset.ID); exists {
-				c.addAutoProxy(p)
+				c.addAutoProxies(p)
 			}
 		}
 		c.DefaultProxiesSeeded = true
+		changed = true
+	}
+	if !c.ProtocolProxiesSeeded {
+		for _, providerWithProxies := range c.Providers {
+			hasProxy := false
+			for _, proxyForProvider := range c.Proxies {
+				if proxyForProvider.Provider == providerWithProxies.ID {
+					hasProxy = true
+					break
+				}
+			}
+			if hasProxy {
+				c.addAutoProxies(providerWithProxies)
+			}
+		}
+		c.ProtocolProxiesSeeded = true
 		changed = true
 	}
 	if changed {
@@ -268,7 +358,7 @@ func (m *Manager) key(p provider.Provider, key string) (string, error) {
 	if !ok {
 		return "", nil
 	}
-	if old.URL != p.URL || old.Protocol != p.Protocol || old.Native != p.Native {
+	if !sameCredentialTargets(old, p) {
 		if old.HasKey {
 			return "", errors.New("端点或协议改变，请重新输入 API Key")
 		}
@@ -278,4 +368,18 @@ func (m *Manager) key(p provider.Provider, key string) (string, error) {
 		return "", errors.New("会话密钥缺失或系统凭据不可用，请重新输入 API Key")
 	}
 	return m.keys[p.ID], nil
+}
+
+func sameCredentialTargets(old, next provider.Provider) bool {
+	oldEndpoints := old.Endpoints()
+	if len(oldEndpoints) == 0 {
+		return false
+	}
+	for _, before := range oldEndpoints {
+		after, ok := next.EndpointFor(before.Protocol)
+		if !ok || before.URL != after.URL || before.Native != after.Native {
+			return false
+		}
+	}
+	return true
 }

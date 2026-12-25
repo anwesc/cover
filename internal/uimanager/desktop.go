@@ -26,13 +26,16 @@ func (m *Manager) TrayItems() []TrayItem {
 	defer m.mu.Unlock()
 	items := make([]TrayItem, 0, len(m.cfg.Proxies))
 	for _, p := range m.cfg.Proxies {
-		v, _ := m.cfg.provider(p.Provider)
+		ep, _, ok := m.cfg.proxyEndpoint(p)
+		if !ok {
+			continue
+		}
 		i := m.running[p.ID]
 		addr := fmt.Sprintf("http://127.0.0.1:%d", p.Port)
-		if v.Protocol != "messages" {
+		if ep.Protocol != "messages" {
 			addr += "/v1"
 		}
-		items = append(items, TrayItem{ID: p.ID, Name: p.Name, URL: addr, Model: p.Model, Protocol: v.Protocol, Native: v.Native, Running: i != nil && !i.down.Load(), Failed: m.failures[p.ID] != "" || i != nil && i.down.Load()})
+		items = append(items, TrayItem{ID: p.ID, Name: p.Name, URL: addr, Model: p.Model, Protocol: ep.Protocol, Native: ep.Native, Running: i != nil && !i.down.Load(), Failed: m.failures[p.ID] != "" || i != nil && i.down.Load()})
 	}
 	return items
 }

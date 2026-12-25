@@ -16,20 +16,40 @@ var errMalformed = errors.New("无法安全合并已有客户端配置，请检�
 
 type object = map[string]any
 
+func (b Binding) providerName() string {
+	if b.ID == "" {
+		return "cover"
+	}
+	return "cover-" + b.ID
+}
+
+func (b Binding) nodeID() string {
+	if b.ID == "" {
+		return "llm-pi-ai-cover"
+	}
+	return "llm-pi-ai-cover-" + b.ID
+}
+
+func (b Binding) envName() string {
+	if b.ID == "" {
+		return "COVER_DSH_LOCAL_KEY"
+	}
+	return "COVER_DSH_LOCAL_KEY_" + strings.ToUpper(strings.ReplaceAll(b.ID, "-", "_"))
+}
+
 func (b Binding) render(i int, old []byte) ([]byte, error) {
 	switch b.Agent {
 	case "codex":
 		return b.toml(old)
 	case "dsh":
 		if i == 1 {
-			if bytes.Contains(old, []byte("COVER_DSH_LOCAL_KEY")) {
+			env := b.envName()
+			if bytes.Contains(old, []byte(env+"=")) {
 				return nil, errMalformed
 			}
-			return []byte(string(old) + `
-COVER_DSH_LOCAL_KEY=` + b.Token + `
-`), nil
+			return []byte(string(old) + env + "=" + b.Token + "\n"), nil
 		}
-		if bytes.Contains(old, []byte("llm-pi-ai-cover")) || bytes.Contains(old, []byte("provider: cover")) {
+		if bytes.Contains(old, []byte(b.nodeID())) {
 			return nil, errMalformed
 		}
 		var rows []yaml.Node
@@ -39,7 +59,11 @@ COVER_DSH_LOCAL_KEY=` + b.Token + `
 				return nil, errMalformed
 			}
 		}
-		entry := object{"insert": []object{{"id": "llm-pi-ai-cover", "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": object{"provider": "cover", "displayName": "Cover", "apiKeyEnv": "COVER_DSH_LOCAL_KEY", "api": apis[b.Protocol], "baseURL": b.url(), "models": []object{{"id": b.Model}}}}}}
+		name := "Cover"
+		if b.Name != "" {
+			name += " · " + b.Name
+		}
+		entry := object{"insert": []object{{"id": b.nodeID(), "name": "@deepseek-ai/dsh-llm-pi-ai/provider", "config": object{"provider": b.providerName(), "displayName": name, "apiKeyEnv": b.envName(), "api": apis[b.Protocol], "baseURL": b.url(), "models": []object{{"id": b.Model}}}}}}
 		var node yaml.Node
 		if node.Encode(entry) != nil {
 			return nil, errMalformed
@@ -73,7 +97,8 @@ COVER_DSH_LOCAL_KEY=` + b.Token + `
 			doc["model"] = b.Model
 		}
 	} else {
-		provider := object{"name": "cover", "baseUrl": b.url(), "apiKey": b.Token, "type": "openai"}
+		providerName := b.providerName()
+		provider := object{"name": providerName, "baseUrl": b.url(), "apiKey": b.Token, "type": "openai"}
 		switch b.Protocol {
 		case "messages":
 			provider["type"] = "anthropic"
@@ -82,14 +107,14 @@ COVER_DSH_LOCAL_KEY=` + b.Token + `
 		case "chat":
 			provider["wireApi"] = "completions"
 		}
-		for key, value := range map[string]object{"providers": provider, "models": {"id": b.Model, "provider": "cover"}} {
+		for key, value := range map[string]object{"providers": provider, "models": {"id": b.Model, "provider": providerName}} {
 			rows, ok := doc[key].([]any)
 			if !ok && doc[key] != nil {
 				return nil, errMalformed
 			}
 			for _, row := range rows {
 				m, ok := row.(object)
-				if !ok || m["name"] == "cover" || m["provider"] == "cover" {
+				if !ok || m["name"] == providerName || m["provider"] == providerName {
 					return nil, errMalformed
 				}
 			}

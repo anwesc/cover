@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   Monitor,
   Sun,
@@ -11,7 +11,7 @@ import {
   Check,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { availablePreferences, type Preferences, type Theme } from './desktop'
+import { availablePreferences, type Preferences, type Theme, type UpdateInfo } from './desktop'
 
 const theme = defineModel<Theme>({ required: true })
 const emit = defineEmits<{ notice: [message: string, error: boolean] }>()
@@ -34,6 +34,19 @@ const options = [
 const prefs = ref<Preferences>()
 const problem = ref('')
 const saving = ref(false)
+const update = ref<UpdateInfo>()
+const updateProblem = ref('')
+const checking = ref(false)
+const installing = ref(false)
+const sourcesDraft = ref('')
+const savingSources = ref(false)
+const updateStatus = computed(() => {
+  if (updateProblem.value) return updateProblem.value
+  if (!update.value) return '尚未检查'
+  if (update.value.current === 'dev') return '开发版本不检查自动更新'
+  if (update.value.available) return `发现新版本 ${update.value.latest}`
+  return update.value.latest ? '已是最新版本' : '尚未检查'
+})
 
 function selectTheme(value: Theme) {
   theme.value = value
@@ -51,7 +64,10 @@ async function load() {
     problem.value = String(e)
   }
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  if (!problem.value) void checkUpdate()
+})
 
 async function toggle(key: Exclude<keyof Preferences, 'tray'>) {
   const previous = prefs.value
@@ -65,6 +81,66 @@ async function toggle(key: Exclude<keyof Preferences, 'tray'>) {
     emit('notice', `设置未保存：${e}`, true)
   } finally {
     saving.value = false
+  }
+}
+async function checkUpdate() {
+  if (checking.value) return
+  checking.value = true
+  updateProblem.value = ''
+  try {
+    update.value = await api<UpdateInfo>('updateCheck')
+  } catch (e) {
+    updateProblem.value = String(e)
+  } finally {
+    checking.value = false
+  }
+}
+
+async function changeChannel() {
+  if (!prefs.value || saving.value) return
+  const previous = prefs.value
+  saving.value = true
+  try {
+    await api('savePreferences', { preferences: prefs.value })
+    await checkUpdate()
+  } catch (e) {
+    prefs.value = previous
+    emit('notice', `设置未保存：${e}`, true)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveSources() {
+  if (!prefs.value || savingSources.value) return
+  const sources = sourcesDraft.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  savingSources.value = true
+  try {
+    const saved = await api<Preferences>('savePreferences', {
+      preferences: { ...prefs.value, updateSources: sources },
+    })
+    prefs.value = availablePreferences(saved)
+    sourcesDraft.value = (saved.updateSources || []).join('\n')
+    emit('notice', '更新源已保存', false)
+    await checkUpdate()
+  } catch (e) {
+    emit('notice', `更新源未保存：${e}`, true)
+  } finally {
+    savingSources.value = false
+  }
+}
+
+async function installUpdate() {
+  const info = update.value
+  if (!info?.available || installing.value) return
+  if (!confirm(`下载并安装 Cover ${info.latest}？安装完成后 Cover 会自动重启。`)) return
+  installing.value = true
+  try {
+    await api('installUpdate')
+    emit('notice', '更新已下载并校验，Cover 即将重启', false)
+  } catch (e) {
+    installing.value = false
+    emit('notice', `更新失败：${e}`, true)
   }
 }
 </script>
@@ -138,7 +214,69 @@ async function toggle(key: Exclude<keyof Preferences, 'tray'>) {
         </div>
       </div>
     </article>
-    <div v-else-if="problem" class="alert row tray-alert" role="alert">
+    <article v-if="prefs" class="settings-card update-card">
+      <div class="settings-head">
+        <div class="settings-title">
+          <i class="settings-icon" aria-hidden="true"><RefreshCw /></i>
+          <div>
+            <h2>版本与更新</h2>
+            <p>显式检查更新、选择更新通道与来源链</p>
+          </div>
+        </div>
+      </div>
+      <div class="setting-list">
+        <div class="setting">
+          <div class="setting-copy grow">
+            <strong>当前版本</strong>
+            <small>
+              {{ update?.current || '尚未检查' }}
+              <template v-if="update?.commit"> · {{ update.commit }}</template>
+              <template v-if="update?.date"> · {{ update.date }}</template>
+            </small>
+            <small v-if="update?.source">来源：{{ update.source }}</small>
+            <small v-if="updateProblem" class="update-problem">{{ updateProblem }}</small>
+            <small v-else>{{ updateStatus }}</small>
+          </div>
+          <button class="soft" :disabled="checking" @click="checkUpdate">
+            {{ checking ? '检查中…' : '检查更新' }}
+          </button>
+        </div>
+        <div v-if="update?.available" class="setting">
+          <div class="setting-copy grow">
+            <strong>发现新版本 {{ update.latest }}</strong>
+            <small>下载并校验后会替换当前程序并自动重启。</small>
+          </div>
+          <button class="primary" :disabled="installing" @click="installUpdate">
+            {{ installing ? '正在更新…' : '下载并安装' }}
+          </button>
+        </div>
+      </div>
+      <div class="update-settings">
+        <label class="field">
+          <span class="field-label">更新通道</span>
+          <select v-model="prefs.updateChannel" :disabled="saving" @change="changeChannel">
+            <option value="stable">稳定版</option>
+            <option value="prerelease">预发布版（GitHub 源）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">更新源（按顺序回退，每行一个）</span>
+          <textarea
+            v-model="sourcesDraft"
+            rows="3"
+            placeholder="owner/repo 或 https://github.com/owner/repo/releases"
+          />
+        </label>
+        <div class="update-source-actions">
+          <small class="field-hint">留空则使用内置官方源；自定义 HTTPS 源仅在可信时使用，校验和不能代替发布者签名。</small>
+          <button class="soft" :disabled="savingSources" @click="saveSources">
+            {{ savingSources ? '保存中…' : '保存更新源' }}
+          </button>
+        </div>
+      </div>
+    </article>
+    <div v-else-if="problem"
+ class="alert row tray-alert" role="alert">
       <span class="grow">读取桌面设置失败：{{ problem }}</span>
       <button @click="load">重试</button>
     </div>
@@ -346,5 +484,30 @@ async function toggle(key: Exclude<keyof Preferences, 'tray'>) {
   .setting-copy {
     padding-top: 2px;
   }
+}
+.update-settings {
+  display: grid;
+  gap: 13px;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.update-settings textarea {
+  min-height: 74px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.update-source-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.update-source-actions small {
+  flex: 1;
+}
+.update-problem {
+  color: var(--warning);
 }
 </style>

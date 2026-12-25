@@ -56,11 +56,11 @@ func launch(dir string, b Binding) (string, error) {
 		args = []string{"--setting-sources", "user"}
 	case "dsh":
 		env["DSH_HOME"] = tmp
-		env["COVER_DSH_LOCAL_KEY"] = b.Token
+		env[b.envName()] = b.Token
 		args = []string{"web"}
 	case "copilot":
 		env["COPILOT_PROVIDERS_CONFIG"] = filepath.Join(tmp, "providers.json")
-		args = []string{"--model", "cover/" + b.Model}
+		args = []string{"--model", b.providerName() + "/" + b.Model}
 	}
 	data, err := b.render(0, nil)
 	if err != nil {

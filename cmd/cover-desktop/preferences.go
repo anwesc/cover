@@ -10,12 +10,14 @@ import (
 )
 
 type preferences struct {
-	Autostart         bool `json:"autostart"`
-	AutostartPrompted bool `json:"autostartPrompted,omitempty"`
-	Hidden            bool `json:"hidden"`
-	HideOnClose       bool `json:"hideOnClose"`
-	Notifications     bool `json:"notifications"`
-	Tray              bool `json:"tray"`
+	Autostart         bool     `json:"autostart"`
+	AutostartPrompted bool     `json:"autostartPrompted,omitempty"`
+	Hidden            bool     `json:"hidden"`
+	HideOnClose       bool     `json:"hideOnClose"`
+	Notifications     bool     `json:"notifications"`
+	Tray              bool     `json:"tray"`
+	UpdateChannel     string   `json:"updateChannel,omitempty"`
+	UpdateSources     []string `json:"updateSources,omitempty"`
 }
 type geometry struct {
 	Width, Height, X, Y int
@@ -50,7 +52,7 @@ func (s *store) setAutostart(enable bool, exe string) error {
 
 func (s *store) load(path string, tray bool) error {
 	s.path = path
-	v := settings{preferences: preferences{HideOnClose: true, Notifications: true}, geometry: geometry{Width: 1150, Height: 790}}
+	v := settings{preferences: preferences{HideOnClose: true, Notifications: true, UpdateChannel: "stable"}, geometry: geometry{Width: 1150, Height: 790}}
 	data, e := os.ReadFile(path)
 	if e == nil {
 		if json.Unmarshal(data, &v) != nil {
@@ -101,6 +103,22 @@ func (s *store) save(p preferences) error {
 	if !p.Tray {
 		p.Hidden = false
 		p.HideOnClose = false
+	}
+	if p.UpdateChannel == "" {
+		p.UpdateChannel = "stable"
+	}
+	if p.UpdateChannel != "stable" && p.UpdateChannel != "prerelease" {
+		return errors.New("更新通道无效")
+	}
+	if len(p.UpdateSources) > 8 {
+		return errors.New("更新源最多 8 个")
+	}
+	for i, raw := range p.UpdateSources {
+		source, sourceErr := normalizeUpdateSource(raw)
+		if sourceErr != nil {
+			return sourceErr
+		}
+		p.UpdateSources[i] = source
 	}
 	if p.Autostart != v.Autostart {
 		exe, e := os.Executable()

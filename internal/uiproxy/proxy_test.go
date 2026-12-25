@@ -135,3 +135,39 @@ func TestNative(t *testing.T) {
 		t.Fatal("native key rejected")
 	}
 }
+
+func TestDropVerbosityOption(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "off", true: "on"}[enabled], func(t *testing.T) {
+			got := make(chan map[string]any, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if json.NewDecoder(r.Body).Decode(&body) != nil {
+					t.Error("invalid request body")
+				}
+				got <- body
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			h, err := New(Options{URL: server.URL, Protocol: "responses", Model: "fixed", Token: "local", Key: "upstream", DropVerbosity: enabled})
+			if err != nil {
+				server.Close()
+				t.Fatal(err)
+			}
+			w := request(h, "POST", "/v1/responses", `{"input":"hi","text":{"verbosity":"medium","format":{"type":"json_schema"}}}`, "local")
+			server.Close()
+			if w.Code != 200 {
+				t.Fatalf("status %d", w.Code)
+			}
+			body := <-got
+			text, ok := body["text"].(map[string]any)
+			if !ok || text["format"] == nil {
+				t.Fatalf("text.format was not preserved: %+v", body)
+			}
+			_, has := text["verbosity"]
+			if has != !enabled {
+				t.Fatalf("verbosity present = %v, enabled = %v", has, enabled)
+			}
+		})
+	}
+}

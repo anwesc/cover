@@ -4,7 +4,6 @@ package uiagent
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,14 +11,15 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/DavidCarliez/cover/internal/atomicfile"
 )
 
 type Binding struct {
-	Agent, ID, Model, Protocol, Token string
-	Port                              int
-	Native                            bool
+	Agent, ID, Name, Model, Protocol, Token string
+	Port                                    int
+	Native                                  bool
 }
 
 var lock sync.Mutex
@@ -123,44 +123,93 @@ func put(s snapshot) error {
 	return os.Chmod(s.Path, s.Mode.Perm())
 }
 
-// Run never returns original configuration or a token. Rebinding uses the
-// first backup rather than layering new credentials over an old binding.
+// Run is the single-binding compatibility entrypoint. Rebinding always
+// rebuilds from the first baseline rather than layering generated config.
 func Run(dir, action string, b Binding) (string, error) {
-	lock.Lock()
-	defer lock.Unlock()
-	targets, err := paths(b.Agent)
-	if err != nil {
-		return "", err
-	}
-	if action != "restore" {
-		if err = b.validate(); err != nil {
+	if action == "launch" {
+		lock.Lock()
+		defer lock.Unlock()
+		if err := b.validate(); err != nil {
 			return "", err
 		}
-	}
-	if action == "launch" {
 		return launch(dir, b)
 	}
+	if action == "restore" {
+		return RunBindings(dir, action, b.Agent, nil)
+	}
+	return RunBindings(dir, action, b.Agent, []Binding{b})
+}
+
+// RunBindings applies one complete set of bindings for one client. It renders
+// from the first baseline on every change, so switching a Codex/Claude slot
+// cannot leave the previous binding behind. Copilot and DSH may hold several.
+func RunBindings(dir, action, agentName string, bindings []Binding) (string, error) {
+	return runBindings(dir, action, agentName, bindings, false)
+}
+
+// RunBindingsForce is the explicit conflict-recovery path. It preserves the
+// current files under agent-backups/conflicts before rendering from the original
+// baseline again, so external edits are saved but do not block recovery.
+func RunBindingsForce(dir, action, agentName string, bindings []Binding) (string, error) {
+	return runBindings(dir, action, agentName, bindings, true)
+}
+
+func runBindings(dir, action, agentName string, bindings []Binding, force bool) (string, error) {
+	lock.Lock()
+	defer lock.Unlock()
 	if action != "restore" && action != "preview" && action != "apply" {
 		return "", errors.New("未知操作")
+	}
+	targets, err := paths(agentName)
+	if err != nil {
+		return "", err
 	}
 	for _, path := range targets {
 		if !filepath.IsAbs(path) {
 			return "", errors.New("客户端路径必须为绝对路径")
 		}
 	}
-	backup := filepath.Join(dir, "agent-backups", b.Agent+".json")
-	state, err := load(backup)
+	if action == "preview" && len(bindings) == 0 {
+		return "", errors.New("缺少绑定")
+	}
+	if action != "restore" {
+		seen := map[string]bool{}
+		for _, b := range bindings {
+			if b.Agent != agentName {
+				return "", errors.New("绑定与客户端不匹配")
+			}
+			if err = b.validate(); err != nil {
+				return "", err
+			}
+			key := b.ID
+			if key == "" {
+				key = "default"
+			}
+			if len(bindings) > 1 && seen[key] {
+				return "", errors.New("客户端绑定重复")
+			}
+			seen[key] = true
+		}
+		if SingleSlot(agentName) && len(bindings) > 1 {
+			return "", errors.New("该客户端一次只能接入一个代理")
+		}
+	}
+	backup := statePath(dir, agentName)
+	st, exists, err := readAgentState(backup)
 	if err != nil {
 		return "", err
 	}
-	original := make([]snapshot, len(targets))
-	current := make([]snapshot, len(targets))
-	if state.Exists {
-		if json.Unmarshal(state.Original, &original) != nil || len(original) != len(targets) {
-			return "", errConflict
-		}
-	} else if action == "restore" {
+	if !exists && action == "restore" {
 		return "", errors.New("没有可恢复的备份")
+	}
+	if exists && len(st.Snapshots) != len(targets) {
+		return "", errConflict
+	}
+	original := st.Snapshots
+	current := make([]snapshot, len(targets))
+	conflict := false
+	if !exists {
+		original = make([]snapshot, len(targets))
 	}
 	for i, p := range targets {
 		s, e := load(p)
@@ -168,22 +217,43 @@ func Run(dir, action string, b Binding) (string, error) {
 			return "", e
 		}
 		current[i] = s
-		if !state.Exists {
+		if !exists {
 			original[i] = s
 			continue
 		}
 		o := original[i]
-		if o.Path != p || !(s.Exists && sha256.Sum256(s.Original) == o.Applied || s.Exists == o.Exists && bytes.Equal(s.Original, o.Original)) {
+		if o.Path != p {
 			return "", errConflict
 		}
+		if !(s.Exists && sha256.Sum256(s.Original) == o.Applied || s.Exists == o.Exists && bytes.Equal(s.Original, o.Original)) {
+			if action == "preview" {
+				continue
+			}
+			if !force {
+				return "", errConflict
+			}
+			conflict = true
+			continue
+		}
 	}
+	archive := ""
+	if conflict {
+		archive, err = saveConflictCopies(dir, agentName, current)
+		if err != nil {
+			return "", err
+		}
+	}
+	restoreAll := action == "restore" || action == "apply" && len(bindings) == 0
 	next := append([]snapshot(nil), original...)
 	msg := "已恢复原始配置"
-	if action != "restore" {
+	if !restoreAll {
 		for i, o := range original {
-			data, e := b.render(i, o.Original)
-			if e != nil {
-				return "", e
+			data := o.Original
+			for _, b := range bindings {
+				data, err = b.render(i, data)
+				if err != nil {
+					return "", err
+				}
 			}
 			if len(data) > 16<<20 {
 				return "", errors.New("生成的配置超过 16 MiB，未写入")
@@ -191,33 +261,45 @@ func Run(dir, action string, b Binding) (string, error) {
 			original[i].Applied = sha256.Sum256(data)
 			next[i] = snapshot{Path: o.Path, Exists: true, Mode: 0600, Original: data}
 		}
-		auth := "独立本地令牌（已隐藏）"
-		if b.Native {
-			auth = "沿用客户端认证"
-		}
-		msg = fmt.Sprintf(`%s → %s (%s)；模型 %s；%s
+		if len(bindings) == 1 {
+			b := bindings[0]
+			auth := "独立本地令牌（已隐藏）"
+			if b.Native {
+				auth = "沿用客户端认证"
+			}
+			msg = fmt.Sprintf(`%s → %s (%s)；模型 %s；%s
 %s`, b.Agent, b.url(), b.Protocol, b.Model, auth, strings.Join(targets, `
 `))
-		if b.Agent == "dsh" {
-			msg += `
+			if b.Agent == "dsh" {
+				msg += `
 目标 profile 新增 Cover 提供商；重启后手动选择 Cover 模型`
-		}
-		if b.Agent == "copilot" {
-			msg += `
-重启后选择 cover/` + b.Model
+			}
+			if b.Agent == "copilot" {
+				msg += `
+重启后选择 ` + b.providerName() + `/` + b.Model
+			}
+		} else {
+			parts := make([]string, 0, len(bindings))
+			for _, b := range bindings {
+				parts = append(parts, b.url()+" ("+b.Protocol+")")
+			}
+			msg = fmt.Sprintf(`%s → 已接入 %d 个 Cover 代理：%s
+%s`, agentName, len(bindings), strings.Join(parts, "、"), strings.Join(targets, `
+`))
+			if agentName == "copilot" {
+				msg += `
+重启后在模型列表选择对应 Cover 模型`
+			}
 		}
 		if action == "preview" {
 			return `预览（未写入）
 ` + msg, nil
 		}
-		data, e := json.Marshal(original)
-		if e != nil {
-			return "", e
+		ids := make([]string, 0, len(bindings))
+		for _, b := range bindings {
+			ids = append(ids, b.ID)
 		}
-		if len(data) > 16<<20 {
-			return "", errors.New("备份超过 16 MiB，未写入")
-		}
-		if err = put(snapshot{Path: backup, Exists: true, Mode: 0600, Original: data}); err != nil {
+		if err = writeAgentState(backup, agentState{Snapshots: original, Bindings: ids}); err != nil {
 			return "", err
 		}
 		msg = "已应用；原始备份：" + backup + `
@@ -228,16 +310,44 @@ func Run(dir, action string, b Binding) (string, error) {
 			for j := i; j >= 0; j-- {
 				err = errors.Join(err, put(current[j]))
 			}
-			if action == "apply" {
-				err = errors.Join(err, put(state))
+			if exists {
+				err = errors.Join(err, writeAgentState(backup, st))
+			} else {
+				_ = os.Remove(backup)
 			}
 			return "", err
 		}
 	}
-	if action == "restore" {
-		if err = os.Remove(backup); err != nil {
+	if restoreAll {
+		if err = os.Remove(backup); err != nil && !os.IsNotExist(err) {
 			return "", err
 		}
 	}
+	if archive != "" {
+		msg += "\n冲突前的配置已另存：" + archive
+	}
 	return msg, nil
+}
+
+func saveConflictCopies(dir, agentName string, current []snapshot) (string, error) {
+	base := filepath.Join(dir, "agent-backups", "conflicts")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return "", fmt.Errorf("无法创建冲突备份目录: %w", err)
+	}
+	prefix := agentName + "-" + time.Now().Format("20060102-150405.000")
+	saved := false
+	for i, s := range current {
+		if !s.Exists {
+			continue
+		}
+		name := fmt.Sprintf("%s-%d-%s", prefix, i, filepath.Base(s.Path))
+		if err := atomicfile.Write(filepath.Join(base, name), s.Original, 0600); err != nil {
+			return "", fmt.Errorf("无法另存冲突配置: %w", err)
+		}
+		saved = true
+	}
+	if !saved {
+		return "", nil
+	}
+	return base, nil
 }

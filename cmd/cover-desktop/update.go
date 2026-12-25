@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,16 +36,55 @@ type updateInfo struct {
 	Commit    string `json:"commit,omitempty"`
 	Date      string `json:"date,omitempty"`
 	Latest    string `json:"latest,omitempty"`
+	Source    string `json:"source,omitempty"`
 	Available bool   `json:"available"`
 }
 
-func releaseBase() (string, error) {
-	repo := strings.TrimSpace(updateRepository)
-	parts := strings.Split(repo, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", errors.New("更新仓库配置无效")
+func normalizeUpdateSource(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", errors.New("更新源不能为空")
 	}
-	return "https://github.com/" + repo + "/releases", nil
+	if !strings.Contains(value, "://") {
+		parts := strings.Split(value, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return "", errors.New("更新源应为 owner/repo 或 HTTPS releases 地址")
+		}
+		return "https://github.com/" + value + "/releases", nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("更新源必须是不含凭据、查询参数或片段的 HTTPS 地址")
+	}
+	path := strings.TrimRight(u.Path, "/")
+	if !strings.HasSuffix(path, "/releases") {
+		u.Path = path + "/releases"
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func configuredUpdateSources(pref preferences) ([]string, error) {
+	raw := pref.UpdateSources
+	if len(raw) == 0 {
+		raw = []string{updateRepository}
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		source, err := normalizeUpdateSource(entry)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, source)
+	}
+	return out, nil
+}
+
+func (b *bridge) updateChannel() string {
+	channel := b.prefs.get().preferences.UpdateChannel
+	if channel == "" {
+		return "stable"
+	}
+	return channel
 }
 
 func updateHTTPClient() *http.Client {
@@ -59,38 +99,48 @@ func updateHTTPClient() *http.Client {
 	}}
 }
 
-func (b *bridge) checkUpdate(ctx context.Context) (updateInfo, error) {
+func (b *bridge) findUpdate(ctx context.Context) (updateInfo, string, error) {
 	info := updateInfo{Current: version, Commit: commit, Date: date}
 	if version == "dev" {
-		return info, nil
+		return info, "", nil
 	}
-	base, err := releaseBase()
+	sources, err := configuredUpdateSources(b.prefs.get().preferences)
 	if err != nil {
-		return info, err
+		return info, "", err
 	}
-	tag, available, err := updater.Check(ctx, updateHTTPClient(), base, version)
-	if err != nil {
-		return info, err
+	var lastErr error
+	for _, source := range sources {
+		tag, available, checkErr := updater.CheckChannel(ctx, updateHTTPClient(), source, version, b.updateChannel())
+		if checkErr != nil {
+			lastErr = checkErr
+			continue
+		}
+		info.Latest, info.Source, info.Available = tag, source, available
+		return info, source, nil
 	}
-	info.Latest, info.Available = tag, available
-	return info, nil
+	if lastErr == nil {
+		lastErr = errors.New("没有可用的更新源")
+	}
+	return info, "", lastErr
+}
+
+func (b *bridge) checkUpdate(ctx context.Context) (updateInfo, error) {
+	info, _, err := b.findUpdate(ctx)
+	return info, err
 }
 
 func (b *bridge) installUpdate(ctx context.Context) error {
 	if version == "dev" {
 		return errors.New("开发版本不提供自动更新")
 	}
-	base, err := releaseBase()
+	info, base, err := b.findUpdate(ctx)
 	if err != nil {
 		return err
 	}
-	tag, available, err := updater.Check(ctx, updateHTTPClient(), base, version)
-	if err != nil {
-		return err
-	}
-	if !available {
+	if !info.Available {
 		return fmt.Errorf("当前已是最新版本 (%s)", version)
 	}
+	tag := info.Latest
 	candidate, err := updater.FetchDesktop(ctx, updateHTTPClient(), base, tag, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return fmt.Errorf("下载更新失败: %w", err)

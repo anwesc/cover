@@ -36,12 +36,14 @@ import {
   type UpdateInfo,
 } from './desktop';
 import Rules from './Rules.vue';
+import RuleSubscriptions from './RuleSubscriptions.vue';
 import { api } from './api';
 import {
-  protocols,
+  protocols as protocolLabels,
   address,
   newProvider,
   type Provider,
+  type ProviderEndpoint,
   type ProxyConfig,
   type State,
   type Rule,
@@ -66,20 +68,39 @@ const autostartPrefs = ref<Preferences>(),
 let toastTimer: number,
   pollTimer: number,
   updateTimer = 0,
+  subscriptionTimer = 0,
   generation = 0;
 const state = ref<State>({
   providers: [],
   proxies: [],
   rules: [],
+  subscriptions: [],
   agents: {},
   status: {},
+  clients: {},
+});
+const effectiveRules = computed<Rule[]>(() => {
+  const seen = new Set<string>();
+  const out: Rule[] = [];
+  for (const rule of [
+    ...state.value.rules,
+    ...state.value.subscriptions.filter((s) => s.enabled).flatMap((s) => s.rules || []),
+  ]) {
+    const key = JSON.stringify(rule);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(rule);
+    }
+  }
+  return out;
 });
 const globalRules = ref<Rule[]>([]),
   baseline = ref('[]'),
   dirty = computed(() => JSON.stringify(globalRules.value) !== baseline.value);
 const provider = ref<Provider>(),
   proxy = ref<ProxyConfig>(),
-  key = ref('');
+  key = ref(''),
+  activeProtocol = ref(0);
 const sessionOnly = computed({
   get: () => !provider.value?.persist,
   set: (value: boolean) => {
@@ -94,27 +115,62 @@ const clients: Record<string, string> = {
 };
 const source = (p: ProxyConfig) =>
   state.value.providers.find((s) => s.id === p.provider);
+const providerEndpoints = (s?: Provider): ProviderEndpoint[] => {
+  if (!s) return [];
+  return s.protocols?.length
+    ? s.protocols
+    : [{ protocol: s.protocol, url: s.url, models: s.models || [], native: s.native }];
+};
+const providerNative = (s: Provider) => providerEndpoints(s).some((e) => e.native);
+const providerModelCount = (s: Provider) => providerEndpoints(s).reduce((n, e) => n + e.models.length, 0);
+const proxyEndpoint = (p: ProxyConfig) => {
+  const endpoints = providerEndpoints(source(p));
+  return endpoints.find((e) => e.protocol === p.protocol) || endpoints[0];
+};
 const status = (p: ProxyConfig) => state.value.status[p.id];
 const active = (id: string) =>
   state.value.proxies.some((p) => p.provider === id && status(p)?.running);
-const endpoint = (p: ProxyConfig) => address(p.port, source(p)?.protocol);
+const endpoint = (p: ProxyConfig) => address(p.port, proxyEndpoint(p)?.protocol);
 const linked = computed(() => proxy.value && source(proxy.value));
+const linkedEndpoint = computed(() => proxy.value && proxyEndpoint(proxy.value));
+const singleSlot = (agent: string) => agent === 'codex' || agent === 'claude';
+const boundProxies = (agent: string) => {
+  const ids = state.value.clients[agent] || [];
+  return state.value.proxies.filter((p) => ids.includes(p.id));
+};
+const isBound = (p: ProxyConfig, agent: string) => (state.value.clients[agent] || []).includes(p.id);
+const boundAgents = (p: ProxyConfig) => Object.keys(clients).filter((id) => isBound(p, id));
 const clientChoices = ref<Record<string, string>>({});
 const clientMessages = ref<Record<string, string>>({});
+const agentView = ref('all');
+function compatibleProxies(agent: string) {
+  return state.value.proxies.filter((p) => compatibleFor(p).includes(agent));
+}
+function availableFor(agent: string) {
+  return compatibleProxies(agent).filter((p) => !isBound(p, agent));
+}
+const agentDescriptions: Record<string, string> = {
+  codex: '使用 OpenAI Responses API。单槽：同一时间只指向一个代理，接入另一个会切换。',
+  claude: '使用 Anthropic Messages API。单槽：同一时间只指向一个代理，接入另一个会切换。',
+  copilot: '可同时接入多个 Cover 代理，在客户端侧按模型切换；同一代理也可共享给其他客户端。',
+  dsh: '可同时使用多个 Cover 节点；每个节点有独立的模型名和本地令牌。',
+};
 function compatibleFor(p: ProxyConfig) {
-  const s = source(p);
+  const ep = proxyEndpoint(p);
   return Object.keys(clients).filter((id) =>
     id === 'codex'
-      ? s?.protocol === 'responses'
+      ? ep?.protocol === 'responses'
       : id === 'claude'
-        ? s?.protocol === 'messages'
-        : !s?.native,
+        ? ep?.protocol === 'messages'
+        : !ep?.native,
   );
 }
 function selectedAgent(p: ProxyConfig) {
   const options = compatibleFor(p);
   const selected = clientChoices.value[p.id];
-  return options.includes(selected) ? selected : options[0] || '';
+  if (options.includes(selected)) return selected;
+  const bound = options.find((id) => isBound(p, id));
+  return bound || options[0] || '';
 }
 function clearClientMessage(p: ProxyConfig) {
   const next = { ...clientMessages.value };
@@ -159,7 +215,7 @@ const navGroups = computed(() => {
   return groups;
 });
 const authLabel = (s: Provider) =>
-  s.native
+  providerNative(s)
     ? '无需 API Key'
     : s.hasKey
       ? s.persist
@@ -190,8 +246,32 @@ async function refresh(reset = false) {
     data.rules ??= [];
     data.status ??= {};
     data.agents ??= {};
-    data.providers.forEach((s) => (s.models ??= []));
-    data.proxies.forEach((p) => (p.rules ??= []));
+    data.clients ??= {};
+    data.subscriptions ??= [];
+    data.subscriptions.forEach((s) => {
+      s.rules ??= [];
+      s.pending ??= [];
+    });
+    data.providers.forEach((s) => {
+      s.models ??= [];
+      s.sharedUrl ??= false;
+      if (!s.protocols?.length) {
+        s.protocols = [
+          { protocol: s.protocol, url: s.url, models: s.models, native: s.native },
+        ];
+      }
+      s.protocols.forEach((e) => (e.models ??= []));
+      if (s.sharedModels === undefined) {
+        s.sharedModels = !!s.sharedUrl && s.protocols.length > 1 && s.protocols.every((e) => sameModels(e.models, s.protocols[0].models));
+      }
+    });
+    data.proxies.forEach((p) => {
+      p.rules ??= [];
+      p.dropVerbosity ??= false;
+      if (!p.protocol) {
+        p.protocol = providerEndpoints(data.providers.find((s) => s.id === p.provider))[0]?.protocol || 'responses';
+      }
+    });
     if (reset || !dirty.value) {
       const json = JSON.stringify(data.rules);
       if (reset || json !== baseline.value) {
@@ -199,6 +279,7 @@ async function refresh(reset = false) {
         resetRules();
       }
     }
+    if (!data.proxies.length) agentView.value = 'all';
     state.value = data;
     online.value = true;
     problem.value = '';
@@ -238,7 +319,10 @@ if (desktop) {
   });
 }
 onMounted(() => {
+  window.addEventListener('pointerdown', closeProtocolMenuOnOutside);
   void poll();
+  void syncSubscriptions();
+  subscriptionTimer = window.setInterval(() => void syncSubscriptions(), 60 * 60 * 1000);
   if (desktop) {
     void promptAutostart();
     void refreshUpdate();
@@ -246,10 +330,19 @@ onMounted(() => {
   }
 });
 onUnmounted(() => {
+  window.removeEventListener('pointerdown', closeProtocolMenuOnOutside);
   clearTimeout(pollTimer);
   clearTimeout(toastTimer);
   clearInterval(updateTimer);
+  clearInterval(subscriptionTimer);
 });
+async function syncSubscriptions() {
+  try {
+    await api('syncSubscriptions');
+  } catch {
+    // Automatic subscription refresh is best-effort; the page shows sync errors.
+  }
+}
 async function refreshUpdate() {
   try {
     updateInfo.value = await api<UpdateInfo>('updateCheck');
@@ -338,38 +431,194 @@ function change(action: string, body: object, prompt = '') {
   });
 }
 const uid = () => crypto.randomUUID().slice(0, 18);
+const currentEndpoint = computed<ProviderEndpoint | undefined>(
+  () => provider.value?.protocols?.[activeProtocol.value],
+);
+const modelDraft = ref('');
+const protocolMenuRef = ref<HTMLDetailsElement>();
+const missingProtocols = computed<ProviderEndpoint['protocol'][]>(() => {
+  const used = new Set((provider.value?.protocols ?? []).map((e) => e.protocol));
+  return (Object.keys(protocolLabels) as ProviderEndpoint['protocol'][]).filter((p) => !used.has(p));
+});
+function closeProtocolMenuOnOutside(event: PointerEvent) {
+  const menu = protocolMenuRef.value;
+  if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+}
 function editProvider(s?: Provider) {
-  provider.value = s ? JSON.parse(JSON.stringify(s)) : newProvider(uid());
+  if (s) {
+    const copy: Provider = JSON.parse(JSON.stringify(s));
+    if (!copy.protocols?.length) {
+      copy.protocols = [{ protocol: copy.protocol, url: copy.url, models: copy.models || [], native: copy.native }];
+    }
+    provider.value = copy;
+  } else {
+    provider.value = newProvider(uid());
+  }
+  activeProtocol.value = 0;
+  key.value = '';
+  modelDraft.value = '';
   open('provider');
 }
-function preset() {
-  const s = provider.value!;
-  if (s.protocol === 'chat') s.native = false;
-  if (s.native) {
-    s.url =
-      s.protocol === 'responses'
-        ? 'https://chatgpt.com/backend-api/codex'
-        : 'https://api.anthropic.com';
+function officialURL(protocol: ProviderEndpoint['protocol']) {
+  return protocol === 'responses' ? 'https://chatgpt.com/backend-api/codex' : 'https://api.anthropic.com';
+}
+function protocolChanged(ep: ProviderEndpoint) {
+  if (ep.protocol === 'chat') ep.native = false;
+  if (ep.native) {
+    ep.url = officialURL(ep.protocol);
+    ep.models = [];
     key.value = '';
-    s.persist = false;
+    provider.value!.persist = false;
+  } else {
+    ep.models = [];
   }
-  s.models = [];
+}
+function nativeChanged(ep: ProviderEndpoint) {
+  if (ep.native) {
+    ep.url = officialURL(ep.protocol);
+    ep.models = [];
+    key.value = '';
+    provider.value!.persist = false;
+  }
+}
+function addProtocol(next: ProviderEndpoint['protocol']) {
+  const s = provider.value!;
+  if (s.protocols.some((e) => e.protocol === next)) return;
+  const sharedURL = s.sharedUrl ? s.protocols[0]?.url || '' : '';
+  const sharedModels = s.sharedModels ? [...(currentEndpoint.value?.models || [])] : [];
+  s.protocols.push({ protocol: next, url: sharedURL, models: sharedModels, native: false });
+  activeProtocol.value = s.protocols.length - 1;
+  if (protocolMenuRef.value) protocolMenuRef.value.open = false;
+}
+function removeProtocol() {
+  if (provider.value!.protocols.length <= 1) return;
+  provider.value!.protocols.splice(activeProtocol.value, 1);
+  activeProtocol.value = Math.min(activeProtocol.value, provider.value!.protocols.length - 1);
+  if (provider.value!.protocols.length <= 1) {
+    provider.value!.sharedUrl = false;
+    provider.value!.sharedModels = false;
+  }
+}
+function toggleSharedURL(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const s = provider.value!;
+  if (!input.checked) {
+    s.sharedUrl = false;
+    s.sharedModels = false;
+    return;
+  }
+  const current = currentEndpoint.value;
+  const source = current?.url || s.protocols.find((e) => e.url)?.url || '';
+  const sourceModels = [...(current?.models || [])];
+  const urlsDiffer = s.protocols.some((e) => e.url && e.url !== source);
+  const modelsDiffer = s.protocols.some((e) => !sameModels(e.models, sourceModels));
+  if ((urlsDiffer || modelsDiffer) && !confirm(`当前各协议的 API 地址或模型列表不同。勾选后将统一使用当前协议设置，并默认勾选「所有协议共用模型列表」，覆盖其它协议的地址和模型列表。继续？`)) {
+    input.checked = false;
+    return;
+  }
+  s.sharedUrl = true;
+  s.sharedModels = true;
+  for (const e of s.protocols) {
+    e.url = source;
+    e.models = [...sourceModels];
+  }
+}
+function sameModels(a: string[], b: string[]) {
+  return a.length === b.length && a.every((m, i) => m === b[i]);
+}
+function syncSharedModels() {
+  const s = provider.value;
+  const ep = currentEndpoint.value;
+  if (!s || !ep || !s.sharedModels || !s.sharedUrl) return;
+  for (const e of s.protocols) {
+    if (e !== ep) e.models = [...ep.models];
+  }
+}
+function toggleSharedModels(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const s = provider.value!;
+  if (!input.checked) {
+    s.sharedModels = false;
+    return;
+  }
+  if (!s.sharedUrl) {
+    input.checked = false;
+    return;
+  }
+  const source = currentEndpoint.value?.models || [];
+  const differs = s.protocols.some((e) => !sameModels(e.models, source));
+  if (differs && !confirm('当前各协议的模型列表不同。勾选后将统一使用当前协议的模型列表，覆盖其它协议的模型，继续？')) {
+    input.checked = false;
+    return;
+  }
+  s.sharedModels = true;
+  for (const e of s.protocols) e.models = [...source];
+}
+function setSharedURL(event: Event) {
+  if (!provider.value) return;
+  const value = (event.target as HTMLInputElement).value.trim();
+  for (const e of provider.value.protocols) {
+    e.url = value;
+    e.models = [];
+  }
+  key.value = '';
 }
 watch(
-  () => provider.value?.native,
-  (native, previous) => {
-    if (provider.value && previous === true && !native) provider.value.persist = true
+  () => provider.value?.protocols?.some((e) => e.native),
+  (hasNative, previous) => {
+    if (provider.value && previous === true && !hasNative) provider.value.persist = true;
   },
-)
+);
+watch(activeProtocol, () => {
+  modelDraft.value = '';
+});
 function payload() {
   return { provider: provider.value, key: key.value };
 }
 function models() {
   run(async () => {
-    const data = await api<{ models: string[] }>('models', payload());
-    provider.value!.models = data.models || [];
-    notice(`获取到 ${provider.value!.models.length} 个模型`);
+    const ep = currentEndpoint.value;
+    if (!ep) return;
+    const data = await api<{ models: string[] }>('models', { ...payload(), protocol: ep.protocol });
+    const known = new Set(ep.models);
+    let added = 0;
+    for (const m of data.models || []) {
+      if (!known.has(m)) {
+        known.add(m);
+        ep.models.push(m);
+        added++;
+      }
+    }
+    syncSharedModels();
+    notice(`获取到 ${data.models?.length || 0} 个模型，新增 ${added} 个`);
   });
+}
+function addModels() {
+  const ep = currentEndpoint.value;
+  if (!ep) return;
+  const parts = modelDraft.value.split(/[\n,，]+/).map((m) => m.trim()).filter(Boolean);
+  if (!parts.length) return;
+  let added = 0;
+  for (const m of parts) {
+    if (m.length > 512 || /[\x00-\x1f\x7f]/.test(m)) {
+      notice('模型 ID 过长或包含控制字符', true);
+      return;
+    }
+    if (!ep.models.includes(m)) {
+      ep.models.push(m);
+      added++;
+    }
+  }
+  modelDraft.value = '';
+  syncSharedModels();
+  notice(added ? `已添加 ${added} 个模型` : '这些模型已经在列表中', false);
+}
+function removeModel(name: string) {
+  const ep = currentEndpoint.value;
+  if (ep) {
+    ep.models = ep.models.filter((m) => m !== name);
+    syncSharedModels();
+  }
 }
 function editProxy(p?: ProxyConfig, s = state.value.providers[0]) {
   if (!s) {
@@ -379,41 +628,112 @@ function editProxy(p?: ProxyConfig, s = state.value.providers[0]) {
   }
   let port = 8787;
   while (state.value.proxies.some((p) => p.port === port)) port++;
-  proxy.value = p
-    ? JSON.parse(JSON.stringify(p))
-    : {
-        id: uid(),
-        name: '',
-        provider: s.id,
-        port,
-        model: s.models[0] || '',
-        auto: false,
-        strict: true,
-        rules: [],
-      };
+  if (p) {
+    const copy: ProxyConfig = JSON.parse(JSON.stringify(p));
+    const ps = state.value.providers.find((item) => item.id === copy.provider) || s;
+    const endpoints = providerEndpoints(ps);
+    if (!endpoints.some((e) => e.protocol === copy.protocol)) {
+      copy.protocol = endpoints[0]?.protocol || 'responses';
+    }
+    proxy.value = copy;
+  } else {
+    const first = providerEndpoints(s)[0];
+    proxy.value = {
+      id: uid(),
+      name: '',
+      provider: s.id,
+      protocol: first?.protocol || 'responses',
+      port,
+      model: first?.models[0] || '',
+      auto: false,
+      strict: true,
+      dropVerbosity: false,
+      rules: [],
+    };
+  }
   open('proxy');
 }
-function clientAction(p: ProxyConfig, action: string) {
-  const client = selectedAgent(p);
+function proxyProviderChanged() {
+  const q = proxy.value!;
+  if (!providerEndpoints(source(q)).some((e) => e.protocol === q.protocol)) {
+    q.protocol = providerEndpoints(source(q))[0]?.protocol || 'responses';
+  }
+  q.model = proxyEndpoint(q)?.models[0] || '';
+}
+function proxyProtocolChanged() {
+  const q = proxy.value!;
+  q.model = proxyEndpoint(q)?.models[0] || '';
+}
+function clientAction(p: ProxyConfig, action: string, agent?: string) {
+  const client = agent || selectedAgent(p);
   if (!client) return;
-  if (
-    action !== 'preview' &&
-    !confirm(
-      `${({ apply: '写入配置', restore: '恢复配置', launch: '启动客户端' } as Record<string, string>)[action]}：${clients[client]}？`,
-    )
-  )
-    return;
+  if (agent) clientChoices.value = { ...clientChoices.value, [p.id]: agent };
+  if (action !== 'preview') {
+    let prompt = `${({ apply: '接入配置', restore: '恢复原始配置', launch: '启动客户端' } as Record<string, string>)[action]}：${clients[client]}？`;
+    if (action === 'apply') {
+      const previous = boundProxies(client).find((q) => q.id !== p.id);
+      if (singleSlot(client) && previous) {
+        prompt = `将把 ${clients[client]} 从「${previous.name}」切换到「${p.name}」。${previous.name} 仍可给其他客户端使用。继续？`;
+      } else if (!isBound(p, client)) {
+        prompt = `将 ${clients[client]} 接入「${p.name}」？`;
+      } else {
+        prompt = `${clients[client]} 已接入「${p.name}」。`;
+      }
+    }
+    if (!confirm(prompt)) return;
+  }
   run(async () => {
     clearClientMessage(p);
-    const result = (
-      await api<{ message: string }>(action, {
-        id: p.id,
-        agent: client,
-      })
-    ).message;
+    const body = { id: p.id, agent: client };
+    let result: string;
+    try {
+      result = (await api<{ message: string }>(action, body)).message;
+    } catch (e) {
+      if (action === 'preview' || !isConflict(e) || !confirm(forcePrompt(action, client))) throw e;
+      result = (await api<{ message: string }>(action, { ...body, force: true })).message;
+    }
     clientMessages.value = { ...clientMessages.value, [p.id]: result };
+    if (action !== 'preview') await refresh();
   });
 }
+function isConflict(e: unknown) {
+  return String(e).includes('配置与备份不匹配');
+}
+function forcePrompt(action: string, client: string) {
+  const what = ({ apply: '重新接入', restore: '恢复原始配置', unbind: '解除接入' } as Record<string, string>)[action] || action;
+  return `${clients[client] || client} 的配置在接入后被外部修改过。\n\n继续${what}前会先把当前配置另存到 agent-backups/conflicts，再从原始备份重新生成。外部改动不会丢失。确定继续？`;
+}
+async function unbindClient(agent: string, p: ProxyConfig) {
+  if (!confirm(`解除 ${clients[agent]} 与「${p.name}」的接入？`)) return;
+  run(async () => {
+    clearClientMessage(p);
+    const body = { id: p.id, agent };
+    let result: string;
+    try {
+      result = (await api<{ message: string }>('unbind', body)).message;
+    } catch (e) {
+      if (!isConflict(e) || !confirm(forcePrompt('unbind', agent))) throw e;
+      result = (await api<{ message: string }>('unbind', { ...body, force: true })).message;
+    }
+    clientMessages.value = { ...clientMessages.value, [p.id]: result };
+    await refresh();
+  });
+}
+async function setDropVerbosity(p: ProxyConfig, event: Event) {
+  const dropVerbosity = (event.target as HTMLInputElement).checked;
+  run(async () => {
+    await api('dropVerbosity', { id: p.id, dropVerbosity });
+    await refresh();
+    notice(dropVerbosity ? '已移除 Responses 的 text.verbosity，立即生效' : '已保留 Responses 的 text.verbosity', false);
+  });
+}
+function restoreAgent(agent: string) {
+  const first = boundProxies(agent)[0];
+  if (first) clientAction(first, 'restore', agent);
+}
+watch(agentView, () => {
+  clientMessages.value = {};
+});
 function copy(p: ProxyConfig, secret = false) {
   run(async () => {
     const text = secret
@@ -495,7 +815,7 @@ watch(page, () => window.scrollTo(0, 0));
       <RefreshCw :class="{ spinning: updateBusy }" />
       <span class="grow"
         >发现新版本 <strong>{{ updateInfo.latest }}</strong
-        >（当前 {{ updateInfo.current }}）</span
+        >（当前 {{ updateInfo.current }}）<template v-if="updateInfo.source"> · {{ updateInfo.source }}</template></span
       >
       <button class="soft" :disabled="updateBusy" @click="installUpdate">
         {{ updateBusy ? '正在更新…' : '下载并安装' }}
@@ -562,6 +882,11 @@ watch(page, () => window.scrollTo(0, 0));
             >
           </div>
         </section>
+        <div v-if="state.proxies.length" class="agent-tabs" role="tablist" aria-label="按客户端查看">
+          <button type="button" role="tab" :aria-selected="agentView === 'all'" :class="{ active: agentView === 'all' }" @click="agentView = 'all'">全部代理 <small>{{ state.proxies.length }}</small></button>
+          <button v-for="(label, id) in clients" :key="id" type="button" role="tab" :aria-selected="agentView === id" :class="{ active: agentView === id }" @click="agentView = id">{{ label }} <small>{{ boundProxies(id).length }}</small></button>
+        </div>
+        <template v-if="agentView === 'all'">
         <article class="empty" v-if="!state.proxies.length">
           <i class="empty-icon"><Network /></i>
           <h2>建立第一条代理</h2>
@@ -614,8 +939,10 @@ watch(page, () => window.scrollTo(0, 0));
                         p.strict ? '阻断媒体' : '允许媒体'
                       }}</span>
                       <span v-if="p.auto" class="tag">自动启动</span>
+                      <span v-if="p.dropVerbosity" class="tag">移除 verbosity</span>
+                      <span v-for="id in boundAgents(p)" :key="id" class="tag accent">{{ clients[id] }}</span>
                       <span class="tag"
-                        >{{ state.rules.length }} 全局 + {{ p.rules.length }}
+                         >{{ effectiveRules.length }} 全局 + {{ p.rules.length }}
                         专属</span
                       >
                     </div>
@@ -646,8 +973,8 @@ watch(page, () => window.scrollTo(0, 0));
                     </button>
                     <button
                       class="icon"
-                      :disabled="status(p)?.running"
-                      title="停止后编辑"
+                      :disabled="status(p)?.running || boundAgents(p).length > 0"
+                      :title="boundAgents(p).length ? '请先解除客户端接入' : '停止后编辑'"
                       aria-label="编辑代理"
                       @click="editProxy(p)"
                     >
@@ -655,14 +982,14 @@ watch(page, () => window.scrollTo(0, 0));
                     </button>
                     <button
                       class="icon danger"
-                      :disabled="status(p)?.running"
-                      title="停止后删除"
+                      :disabled="status(p)?.running || boundAgents(p).length > 0"
+                      :title="boundAgents(p).length ? '请先解除客户端接入' : '停止后删除'"
                       aria-label="删除代理"
                       @click="
                         change(
                           'deleteProxy',
                           { id: p.id },
-                          '如已写入客户端配置，请先恢复。确定删除代理 ' +
+                          '请先解除客户端接入。确定删除代理 ' +
                             p.name +
                             '？',
                         )
@@ -697,7 +1024,7 @@ watch(page, () => window.scrollTo(0, 0));
                     <Copy />复制地址
                   </button>
                   <button
-                    v-if="!source(p)?.native"
+                    v-if="!proxyEndpoint(p)?.native"
                     class="ghost"
                     title="复制本地令牌"
                     @click="copy(p, true)"
@@ -706,64 +1033,96 @@ watch(page, () => window.scrollTo(0, 0));
                   </button>
                 </div>
               </div>
-              <div class="client-access">
-                <div class="client-access-head">
-                  <label class="client-picker">
-                    <span class="eyebrow-label"><Plug />接入客户端</span>
-                    <select
-                      :value="selectedAgent(p)"
-                      :title="state.agents[selectedAgent(p)] || '未在该设备的 PATH 中检测到客户端命令行'"
-                      :aria-label="`选择 ${p.name} 的接入客户端`"
-                      @change="chooseClient(p, $event)"
-                    >
-                      <option v-for="id in compatibleFor(p)" :key="id" :value="id">
-                        {{ clients[id] }}
-                      </option>
-                    </select>
-                  </label>
-                </div>
-                <div class="client-actions">
-                  <button type="button" @click="clientAction(p, 'preview')">
-                    <Eye />预览配置
-                  </button>
-                  <button
-                    type="button"
-                    class="primary"
-                    :disabled="!status(p)?.running"
-                    :title="!status(p)?.running ? '请先启动代理' : undefined"
-                    @click="clientAction(p, 'apply')"
-                  >
-                    <Check />写入配置
-                  </button>
-                  <button type="button" @click="clientAction(p, 'restore')">
-                    <RotateCcw />恢复配置
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="!status(p)?.running"
-                    :title="!status(p)?.running ? '请先启动代理' : undefined"
-                    @click="clientAction(p, 'launch')"
-                  >
-                    <Play />启动客户端
-                  </button>
-                </div>
-                <div v-if="clientMessages[p.id]" class="client-result">
-                  <pre>{{ clientMessages[p.id] }}</pre>
-                  <button
-                    class="icon"
-                    type="button"
-                    aria-label="关闭接入结果"
-                    @click="clearClientMessage(p)"
-                  >
-                    <X />
-                  </button>
-                </div>
-              </div>
               <div class="alert" v-if="status(p)?.error">
                 <TriangleAlert /><span>{{ status(p)?.error }}</span>
               </div>
             </article>
           </div>
+        </template>
+        </template>
+
+        <template v-else>
+          <section v-if="clients[agentView]" class="agent-view">
+            <header class="agent-head">
+              <div class="heading-copy">
+                <div class="title-line">
+                  <h2>{{ clients[agentView] }}</h2>
+                  <span class="tag">{{ singleSlot(agentView) ? '单槽' : '多槽' }}</span>
+                </div>
+                <p class="entity-note">{{ agentDescriptions[agentView] }}</p>
+              </div>
+              <span class="badge" :class="{ ok: !!state.agents[agentView] }">{{ state.agents[agentView] ? '已检测到客户端' : '未在 PATH 检测到命令行' }}</span>
+            </header>
+            <div class="agent-section-head">
+              <h3>当前接入</h3>
+              <small>{{ boundProxies(agentView).length }} 个</small>
+            </div>
+            <div v-if="boundProxies(agentView).length" class="agent-bindings">
+              <article v-for="p in boundProxies(agentView)" :key="p.id" class="agent-binding">
+                <div class="agent-binding-head">
+                  <div>
+                    <div class="title-line">
+                      <strong>{{ p.name }}</strong>
+                      <span class="badge" :class="{ ok: status(p)?.running }">{{ status(p)?.running ? '运行中' : '已停止' }}</span>
+                      <span class="tag">{{ protocolLabels[p.protocol] }}</span>
+                    </div>
+                    <small>{{ source(p)?.name }} · {{ p.model || '客户端指定' }}</small>
+                    <code>{{ endpoint(p) }}</code>
+                    <label v-if="agentView === 'codex'" class="check-line agent-compat" title="作用于该代理的所有 Responses 请求">
+                      <input type="checkbox" :checked="p.dropVerbosity" @change="setDropVerbosity(p, $event)" />
+                      <span>移除 Responses 的 <code>text.verbosity</code> · 上游不支持时勾选</span>
+                    </label>
+                  </div>
+                  <div class="client-actions">
+                    <button type="button" @click="clientAction(p, 'preview', agentView)"><Eye />预览配置</button>
+                    <button type="button" :disabled="!status(p)?.running" @click="clientAction(p, 'launch', agentView)"><Play />启动客户端</button>
+                    <button type="button" @click="unbindClient(agentView, p)"><X />解除接入</button>
+                  </div>
+                </div>
+                <div v-if="clientMessages[p.id]" class="client-result">
+                  <pre>{{ clientMessages[p.id] }}</pre>
+                  <button class="icon" type="button" aria-label="关闭接入结果" @click="clearClientMessage(p)"><X /></button>
+                </div>
+              </article>
+            </div>
+            <article v-else class="empty agent-empty">
+              <h2>还没有接入 {{ clients[agentView] }}</h2>
+              <p>从下面选择一个兼容的代理，启动它后点击接入。</p>
+            </article>
+            <div class="agent-section-head">
+              <h3>可接入代理</h3>
+              <small>{{ availableFor(agentView).length }} 个</small>
+            </div>
+            <div v-if="availableFor(agentView).length" class="agent-choices">
+              <article v-for="p in availableFor(agentView)" :key="p.id" class="agent-choice">
+                <div>
+                  <div class="title-line">
+                    <strong>{{ p.name }}</strong>
+                    <span class="badge" :class="{ ok: status(p)?.running }">{{ status(p)?.running ? '运行中' : '已停止' }}</span>
+                  </div>
+                  <small>{{ source(p)?.name }} · {{ protocolLabels[p.protocol] }} · {{ p.model || '客户端指定' }}</small>
+                  <code>{{ endpoint(p) }}</code>
+                  <label v-if="agentView === 'codex'" class="check-line agent-compat" title="作用于该代理的所有 Responses 请求">
+                    <input type="checkbox" :checked="p.dropVerbosity" @change="setDropVerbosity(p, $event)" />
+                    <span>移除 Responses 的 <code>text.verbosity</code> · 上游不支持时勾选</span>
+                  </label>
+                </div>
+                <div class="client-actions">
+                  <button type="button" @click="clientAction(p, 'preview', agentView)"><Eye />预览配置</button>
+                  <button type="button" class="primary" :disabled="!status(p)?.running" :title="!status(p)?.running ? '请先启动代理' : undefined" @click="clientAction(p, 'apply', agentView)"><Check />{{ singleSlot(agentView) && boundProxies(agentView).length ? '切换到此代理' : '接入' }}</button>
+                </div>
+                <div v-if="clientMessages[p.id]" class="client-result">
+                  <pre>{{ clientMessages[p.id] }}</pre>
+                  <button class="icon" type="button" aria-label="关闭接入结果" @click="clearClientMessage(p)"><X /></button>
+                </div>
+              </article>
+            </div>
+            <small v-else class="field-hint">没有剩余可接入的兼容代理。协议不匹配的代理不会出现在这里，可在「全部代理」里查看。</small>
+            <footer class="agent-foot">
+              <small>恢复会把这个客户端的配置还原为最初备份。</small>
+              <button type="button" class="soft" :disabled="!boundProxies(agentView).length" @click="restoreAgent(agentView)"><RotateCcw />恢复该客户端原始配置</button>
+            </footer>
+          </section>
         </template>
       </template>
       <template v-if="page === 1">
@@ -781,20 +1140,22 @@ watch(page, () => window.scrollTo(0, 0));
               <div class="card-ident">
                 <i
                   class="entity-mark"
-                  :class="{ native: s.native }"
+                  :class="{ native: providerNative(s) }"
                   aria-hidden="true"
                 >
-                  <component :is="s.native ? ShieldCheck : Server" />
+                  <component :is="providerNative(s) ? ShieldCheck : Server" />
                 </i>
                 <div class="card-title">
                   <div class="title-line">
                     <h2>{{ s.name }}</h2>
-                    <span class="tag">{{ protocols[s.protocol] }}</span>
-                    <span v-if="s.native" class="tag accent"
+                    <span v-for="ep in providerEndpoints(s)" :key="ep.protocol" class="tag">{{
+                      protocolLabels[ep.protocol]
+                    }}</span>
+                    <span v-if="providerNative(s)" class="tag accent"
                       ><ShieldCheck />账号登录透传</span
                     >
                   </div>
-                  <p class="entity-note" v-if="s.native">
+                  <p class="entity-note" v-if="providerNative(s)">
                     沿用客户端已有登录；无需 Cover API Key；只发往对应官方接口。
                   </p>
                   <p class="entity-note" v-else>
@@ -829,14 +1190,24 @@ watch(page, () => window.scrollTo(0, 0));
                 </button>
               </div>
             </header>
-            <div class="provider-url">
-              <span class="eyebrow-label">API 基础地址</span>
-              <code>{{ s.url }}</code>
+            <div v-if="s.sharedUrl && providerEndpoints(s).length > 1" class="provider-url">
+              <span class="eyebrow-label">所有协议共用 · API 地址</span>
+              <code>{{ providerEndpoints(s)[0]?.url }}</code>
             </div>
+            <template v-else>
+              <div
+                class="provider-url"
+                v-for="ep in providerEndpoints(s)"
+                :key="ep.protocol"
+              >
+                <span class="eyebrow-label">{{ protocolLabels[ep.protocol] }} · API 地址</span>
+                <code>{{ ep.url }}</code>
+              </div>
+            </template>
             <footer class="provider-foot">
               <div class="chip-line">
                 <span class="tag"><KeyRound />{{ authLabel(s) }}</span>
-                <span class="tag" v-if="!s.native">{{ s.models.length }} 个模型</span>
+                <span class="tag" v-if="!providerNative(s)">{{ providerModelCount(s) }} 个模型</span>
                 <span class="tag" v-else>模型可留空</span>
                 <span class="tag warn" v-if="active(s.id)"
                   >停止关联代理后可编辑</span
@@ -852,6 +1223,11 @@ watch(page, () => window.scrollTo(0, 0));
       <template v-if="page === 2">
         <div class="rules-page">
           <Rules v-model="globalRules" @notice="notice" />
+          <RuleSubscriptions
+            :subscriptions="state.subscriptions"
+            @notice="notice"
+            @changed="refresh()"
+          />
           <footer class="savebar">
             <div class="save-state" :class="{ dirty }" aria-live="polite">
               <span class="save-dot" :class="{ dirty }" aria-hidden="true"></span>
@@ -919,99 +1295,125 @@ watch(page, () => window.scrollTo(0, 0));
         class="stack form"
         @submit.prevent="change('provider', payload())"
       >
-        <div class="form-row">
-          <label class="field grow">
-            <span class="field-label">名称</span>
-            <input
-              required
-              v-model.trim="provider.name"
-              placeholder="例如：开发环境"
-            />
-          </label>
-          <label class="field protocol-field">
-            <span class="field-label">接口协议</span>
-            <select v-model="provider.protocol" @change="preset">
-              <option v-for="(title, k) in protocols" :key="k" :value="k">
-                {{ title }}
-              </option>
-            </select>
-          </label>
-        </div>
-        <label v-if="provider.protocol !== 'chat'" class="native-option">
-          <input type="checkbox" v-model="provider.native" @change="preset" />
-          <span class="native-option-copy">
-            <strong>账号登录透传</strong>
-            <small>
-              仅对应官方客户端 · 沿用客户端已有登录；无需 Cover API Key；只发往对应官方接口。
-            </small>
-          </span>
+        <label class="field grow">
+          <span class="field-label">名称</span>
+          <input required v-model.trim="provider.name" placeholder="例如：开发环境" />
         </label>
-        <div class="form-section">
-          <div class="form-section-head">
-            <h3>接口与认证</h3>
-            <small v-if="provider.native">已固定为官方接口地址，无需填写密钥。</small>
+        <div class="protocol-bar">
+          <div class="protocol-tab-block">
+            <span class="field-label">协议</span>
+            <div class="protocol-tabs" role="tablist" aria-label="供应商协议">
+              <button
+                v-for="(ep, i) in provider.protocols"
+                :key="ep.protocol"
+                type="button"
+                role="tab"
+                :aria-selected="i === activeProtocol"
+                :class="{ active: i === activeProtocol }"
+                @click="activeProtocol = i"
+              >
+                <Check v-if="i === activeProtocol" />
+                {{ protocolLabels[ep.protocol] }}
+              </button>
+            </div>
           </div>
-          <label class="field">
-            <span class="field-label">API 基础地址</span>
-            <input
-              type="url"
-              required
-              v-model.trim="provider.url"
-              :readonly="provider.native"
-              :placeholder="
-                provider.protocol === 'messages'
-                  ? 'https://api.anthropic.com'
-                  : 'https://chatgpt.com/backend-api/codex'
-              "
-              @input="
-                provider.models = [];
-                key = '';
-              "
-            />
+          <details v-if="missingProtocols.length" ref="protocolMenuRef" class="protocol-add-details">
+            <summary class="soft protocol-add"><Plus />添加协议</summary>
+            <div class="protocol-add-menu" role="menu" aria-label="选择要添加的协议">
+              <span class="protocol-add-menu-title">选择要添加的协议</span>
+              <button v-for="p in missingProtocols" :key="p" type="button" role="menuitem" @click="addProtocol(p)">{{ protocolLabels[p] }}</button>
+            </div>
+          </details>
+          <button v-else type="button" class="soft protocol-add" disabled>已添加全部协议</button>
+        </div>
+        <small class="field-hint">每个协议分别配置，并各自生成默认代理；每个代理仍只使用其中一种协议。</small>
+        <template v-if="currentEndpoint">
+          <label v-if="provider.protocols.length === 1 && currentEndpoint.protocol !== 'chat'" class="native-option">
+            <input type="checkbox" v-model="currentEndpoint.native" @change="nativeChanged(currentEndpoint)" />
+            <span class="native-option-copy"><strong>账号登录透传</strong><small>沿用客户端已有登录，无需 Cover API Key。</small></span>
           </label>
-          <small v-if="!provider.native" class="field-hint">
-            输入完整 API Base，OpenAI 通常包含 /v1，Anthropic 通常不含 /v1。
-          </small>
-          <template v-if="!provider.native">
-            <label class="field">
-              <span class="field-label">API Key</span>
+          <div class="form-section">
+            <div class="form-section-head">
+              <h3>{{ protocolLabels[currentEndpoint.protocol] }} · 接口与认证</h3>
+              <button v-if="provider.protocols.length > 1" type="button" class="ghost protocol-remove" @click="removeProtocol"><Trash2 />移除此协议</button>
+            </div>
+            <label v-if="provider.protocols.length > 1" class="check-line protocol-shared">
+              <input type="checkbox" :checked="provider.sharedUrl" @change="toggleSharedURL" />
+              <span>所有协议使用同一 API 地址</span>
+            </label>
+            <label v-if="provider.sharedUrl && provider.protocols.length > 1" class="field">
+              <span class="field-label">API 地址（共用）</span>
               <input
-                type="password"
-                autocomplete="new-password"
-                v-model.trim="key"
-                :placeholder="
-                  provider.hasKey ? '留空沿用同地址密钥' : '输入服务密钥'
-                "
+                type="url"
+                required
+                :value="provider.protocols[0]?.url || ''"
+                :placeholder="currentEndpoint.protocol === 'messages' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'"
+                @input="setSharedURL"
               />
             </label>
-            <label class="check-line">
-              <input type="checkbox" v-model="sessionOnly" />
-              <span>仅本次会话生效（不保存至系统凭据库）</span>
-            </label>
-            <small class="field-hint">
-              默认保存到系统凭据库，重启后仍可使用；勾选后密钥只在本次运行期间保留。
+            <small v-if="provider.sharedUrl && provider.protocols.length > 1" class="field-hint">
+              API 地址已同步到 {{ provider.protocols.length }} 个协议。
             </small>
-            <div class="models-row">
-              <button type="button" @click="models" :disabled="!provider.url">
-                <RefreshCw />获取模型
-              </button>
-              <small>
-                {{ provider.models.length }} 个模型 · 也可在代理中手填
+            <template v-else>
+<label class="field">
+              <span class="field-label">API 地址</span>
+              <input
+                type="url"
+                required
+                v-model.trim="currentEndpoint.url"
+                :readonly="currentEndpoint.native"
+                :placeholder="currentEndpoint.protocol === 'messages' ? 'https://api.anthropic.com' : currentEndpoint.protocol === 'chat' ? 'https://api.openai.com/v1' : 'https://api.openai.com/v1'"
+                @input="currentEndpoint.models = []; key = ''"
+              />
+            </label>
+            <small v-if="!currentEndpoint.native" class="field-hint">
+              输入完整的 API 地址，OpenAI 通常包含 /v1，Anthropic 通常不含 /v1。
+            </small>
+            </template>
+
+<template v-if="!currentEndpoint.native">
+              <label class="field">
+                <span class="field-label">API Key（该供应商共用）</span>
+                <input type="password" autocomplete="new-password" v-model.trim="key" :placeholder="provider.hasKey ? '留空沿用同地址密钥' : '输入服务密钥'" />
+              </label>
+              <label class="check-line">
+                <input type="checkbox" v-model="sessionOnly" />
+                <span>仅本次会话生效（不保存至系统凭据库）</span>
+              </label>
+              <small class="field-hint">默认保存到系统凭据库，重启后仍可使用；勾选后密钥只在本次运行期间保留。</small>
+              <div class="models-row">
+                <button type="button" @click="models" :disabled="!currentEndpoint.url"><RefreshCw />获取模型</button>
+                <small>{{ currentEndpoint.models.length }} 个模型（可删减）{{ provider.sharedModels ? ' · 全协议共用' : '' }}</small>
+              </div>
+              <label v-if="provider.sharedUrl && provider.protocols.length > 1" class="check-line model-shared">
+                <input type="checkbox" :checked="provider.sharedModels" @change="toggleSharedModels" />
+                <span>所有协议共用模型列表</span>
+              </label>
+              <small v-if="provider.sharedUrl && provider.protocols.length > 1" class="field-hint">
+                {{ provider.sharedModels ? '获取、添加或删除模型会同步到所有协议。' : '各协议模型列表独立；勾选后可统一管理。' }}
               </small>
+              <div v-if="currentEndpoint.models.length" class="model-chips">
+                <span v-for="m in currentEndpoint.models" :key="m" class="model-chip">
+                  <span>{{ m }}</span>
+                  <button type="button" :aria-label="`删除模型 ${m}`" :title="`删除模型 ${m}`" @click="removeModel(m)"><X /></button>
+                </span>
+              </div>
+              <div class="model-add-row">
+                <input v-model="modelDraft" placeholder="手动输入模型 ID，可一次输入多个（逗号或换行分隔）" @keydown.enter.prevent="addModels" />
+                <button type="button" class="soft" :disabled="!modelDraft.trim()" @click="addModels"><Plus />添加模型</button>
+              </div>
+              <small class="field-hint">模型可手动添加或点「获取模型」；获取结果会合并去重，不清掉已有模型，不需要的模型点 × 删除。</small>
+              <small class="field-hint">保存供应商后会为每个有模型（或账号透传）的协议各创建一个默认停止的代理；同协议已有代理时不重复，升级时会一次性补齐旧多协议供应商缺失的协议代理。</small>
+            </template>
+            <div v-else class="native-note">
+              <ShieldCheck />
+              <p>
+                由客户端携带已有登录访问本机代理，Cover 只转发请求，不代管登录。仅支持
+                <b>Codex</b>（OpenAI Responses）与 <b>Claude Code</b>（Anthropic Messages）；账号登录透传不能与其他协议组合。
+              </p>
             </div>
-            <div v-if="provider.models.length" class="model-list">
-              {{ provider.models.join('、') }}
-            </div>
-            <small class="field-hint">保存新供应商后会创建一个同源代理；自定义供应商需先填写至少一个模型。</small>
-          </template>
-          <div v-else class="native-note">
-            <ShieldCheck />
-            <p>
-              由客户端携带已有登录访问本机代理，Cover 只转发请求，不代管登录。仅支持
-              <b>Codex</b>（OpenAI Responses）与 <b>Claude Code</b>（Anthropic Messages）；只发往对应官方接口，只处理未压缩 JSON / SSE，不转换协议。
-            </p>
           </div>
-        </div>
+        </template>
         <div class="dialog-actions">
           <button type="button" :disabled="busy" @click="close">取消</button>
           <button class="primary">保存供应商</button>
@@ -1045,12 +1447,17 @@ watch(page, () => window.scrollTo(0, 0));
         <div class="form-row">
           <label class="field grow">
             <span class="field-label">供应商</span>
-            <select
-              v-model="proxy.provider"
-              @change="proxy.model = linked?.models[0] || ''"
-            >
+            <select v-model="proxy.provider" @change="proxyProviderChanged">
               <option v-for="s in state.providers" :key="s.id" :value="s.id">
-                {{ s.name }} · {{ protocols[s.protocol] }}
+                {{ s.name }} · {{ providerEndpoints(s).map((ep) => protocolLabels[ep.protocol]).join(' / ') }}
+              </option>
+            </select>
+          </label>
+          <label class="field grow">
+            <span class="field-label">协议</span>
+            <select v-model="proxy.protocol" @change="proxyProtocolChanged">
+              <option v-for="ep in providerEndpoints(linked)" :key="ep.protocol" :value="ep.protocol">
+                {{ protocolLabels[ep.protocol] }}
               </option>
             </select>
           </label>
@@ -1058,16 +1465,12 @@ watch(page, () => window.scrollTo(0, 0));
             <span class="field-label">模型</span>
             <input
               v-model.trim="proxy.model"
-              :required="!linked?.native"
+              :required="!linkedEndpoint?.native"
               list="choices"
-              :placeholder="
-                linked?.native
-                  ? '留空由客户端指定'
-                  : '选择或手动输入模型 ID'
-              "
+              :placeholder="linkedEndpoint?.native ? '留空由客户端指定' : '选择或手动输入模型 ID'"
             />
             <datalist id="choices">
-              <option v-for="m in linked?.models" :key="m" :value="m" />
+              <option v-for="m in linkedEndpoint?.models || []" :key="m" :value="m" />
             </datalist>
           </label>
         </div>
@@ -1085,7 +1488,7 @@ watch(page, () => window.scrollTo(0, 0));
           <summary>专属词库 · {{ proxy.rules.length }} 条</summary>
           <Rules
             v-model="proxy.rules"
-            :global-rules="state.rules"
+            :global-rules="effectiveRules"
             @notice="notice"
           />
         </details>
