@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported privately to the project maintainers through Cover's
-[GitHub reporting form](https://github.com/DavidCarliez/cover/security/advisories/new).
+[GitHub reporting form](https://github.com/anwesc/cover/security/advisories/new).
 
 All complaints will be reviewed and investigated promptly and fairly.
 

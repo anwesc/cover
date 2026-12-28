@@ -3,13 +3,14 @@
 <p align="center"><strong>Keep private data, internal infrastructure and secrets out of cloud coding agents without breaking your workflow.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/DavidCarliez/cover/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/DavidCarliez/cover/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/anwesc/cover/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/anwesc/cover/actions/workflows/ci.yml/badge.svg"></a>
   <a href="go.mod"><img alt="Go" src="https://img.shields.io/badge/Go-see%20go.mod-00ADD8?logo=go&amp;logoColor=white"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg"></a>
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#desktop-and-web-console">Desktop &amp; web console</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#privacy-policies">Policies</a> ·
   <a href="#inspect-diagnose-and-monitor">Monitoring</a> ·
@@ -32,46 +33,61 @@ keep working end to end. Use one-way `mask` or `redact` rules when restoration
 is unnecessary, `block` to stop a request locally, and `allow` for an explicit
 exception.
 
-Supported clients include **Codex**, **Claude Code**, **Cursor**, **Pi / Oh My
-Pi**, and **OpenAI- or Anthropic-compatible SDKs and routers**.
+Use Cover through the desktop app or the local web console, or run the CLI
+proxy directly. Supported clients include **Codex**, **Claude Code**,
+**DeepSeek Harness**, **Copilot CLI**, **VS Code Copilot Chat**, **Cursor**,
+**Pi / Oh My Pi**, and **OpenAI- or Anthropic-compatible SDKs and routers**.
 
 ## Install
 
-The installer downloads the release for your OS and CPU, verifies it against
+Prebuilt archives for every release are published on
+[GitHub Releases](https://github.com/anwesc/cover/releases) with SHA-256
+checksums:
+
+| Archive | Contents |
+| --- | --- |
+| `cover_<version>_<os>_<arch>` | CLI and background proxy (`cover`) |
+| `cover-ui_<version>_<os>_<arch>` | Local web console (`cover-ui`) |
+| `cover-desktop_<version>_linux_amd64` / `cover-desktop_<version>_windows_amd64` | Desktop app with tray and embedded console |
+
+### CLI installer
+
+The installer downloads the CLI release for your OS and CPU, verifies it against
 the published SHA-256 checksums, installs it atomically to
 `~/.local/bin/cover`, configures selected clients, and starts the proxy.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/DavidCarliez/cover/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/anwesc/cover/main/scripts/install.sh | bash
 ```
 
 No Go toolchain or Git checkout is required. You only need `curl`, an archive
 extractor (`tar` on Linux/macOS or `unzip` on Windows), and `sha256sum`,
 `shasum`, or `openssl` for verification.
 
-Prebuilt Linux, macOS, and Windows archives and their checksums are available
-from [GitHub Releases](https://github.com/anwesc/cover/releases).
-
 For a non-interactive install:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/DavidCarliez/cover/main/scripts/install.sh | \
+curl -fsSL https://raw.githubusercontent.com/anwesc/cover/main/scripts/install.sh | \
   COVER_AGENTS=openai,claude bash
 ```
 
-Pin a release or install only the binary with environment variables applied to
-the `bash` process:
+`COVER_AGENTS` accepts `openai`, `claude`, and `cursor`. Pin a release or install
+only the binary with environment variables applied to the `bash` process:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/DavidCarliez/cover/main/scripts/install.sh | \
+curl -fsSL https://raw.githubusercontent.com/anwesc/cover/main/scripts/install.sh | \
   COVER_VERSION=v0.1.0 COVER_SKIP_SETUP=1 bash
 ```
+
+The installer only installs the CLI. Download the `cover-ui` or `cover-desktop`
+archive from [GitHub Releases](https://github.com/anwesc/cover/releases) for the
+management UI, or run `cover ui` after installing the CLI.
 
 <details>
 <summary><strong>Build manually or cross-compile</strong></summary>
 
 ```sh
-git clone https://github.com/DavidCarliez/cover.git
+git clone https://github.com/anwesc/cover.git
 cd cover
 go build -o cover ./cmd/cover
 install -m 0755 cover ~/.local/bin/cover
@@ -83,6 +99,12 @@ The core binary has no cgo dependency. Standard Go cross-compilation works:
 GOOS=linux GOARCH=arm64 go build -o cover-linux-arm64 ./cmd/cover
 GOOS=windows GOARCH=amd64 go build -o cover.exe ./cmd/cover
 ```
+
+The management console is embedded in `web/dist`; after changing the frontend,
+run `npm ci && npm run build` in `web/` and commit the rebuilt `dist`. Build the
+standalone web console with `go build -o cover-ui ./cmd/cover-ui`. The desktop
+app is a separate Go module under `cmd/cover-desktop`; see
+[UI.zh.md](UI.zh.md) for its build commands and platform requirements.
 
 </details>
 
@@ -101,9 +123,84 @@ GOOS=windows GOARCH=amd64 go build -o cover.exe ./cmd/cover
 | Proxy hardening | Loopback-by-default listeners, body and stream limits, generic safe errors, and fail-closed parsing |
 | Streaming compatibility | OpenAI Responses, Chat Completions, and Anthropic SSE restoration across delta events, heartbeats, and interleaved channels; JSON-safe tool arguments |
 | Codex compatibility | Responses API and router configuration, compression checks, and immutable `encrypted_content` fields |
+| Management UI | Desktop app with tray, and a local web console on loopback, for providers, proxies, client bindings and glossaries |
+| Client bindings | Preview, write, unbind and restore client configuration for Codex, Claude Code, DeepSeek Harness, Copilot CLI and VS Code Copilot Chat |
+| Rule subscriptions | Read-only HTTPS rule feeds with pending diffs, apply, rollback and automatic refresh |
+| Account login | Official Codex and Claude Code logins pass through to the official endpoints without Cover storing tokens |
 | Optional semantic pass | A local llama.cpp detector can inspect free-form text that regular expressions miss |
 
+## Desktop and web console
+
+The desktop app and the local web console manage the same proxies, providers,
+glossaries and client bindings through a local UI; the proxy and redaction
+engine is the same one the CLI runs. Full UI behavior, including every setting
+and per-client detail, is documented in [UI.zh.md](UI.zh.md) (Chinese).
+
+### Desktop app (recommended)
+
+- **Windows x64**: download `cover-desktop_<version>_windows_amd64.zip`, extract
+  it and run `cover-desktop.exe`. Requires WebView2 Runtime.
+- **Linux x64**: download `cover-desktop_<version>_linux_amd64.tar.gz`, then
+  `chmod +x cover-desktop && ./cover-desktop`. Requires GTK 4, WebKitGTK 6.0, a
+  desktop session and D-Bus.
+- The page is embedded, so the desktop app listens on no extra management port.
+  It shares its data directory with the web console; quit a running web console
+  before starting the desktop app.
+- Settings cover theme, launch at login, silent start, close-to-tray and error
+  notifications. The first run asks once, with "launch at login" checked by
+  default; the system autostart entry is written only after confirmation.
+- With close-to-tray enabled, choose "quit and stop all proxies" from the tray
+  menu to stop the service; reopening the app shows the window again. Linux
+  exits on close when no tray host is available. Start with `--no-tray` to
+  disable the tray.
+- The tray menu starts and stops individual or all proxies, copies local
+  addresses and launches compatible clients.
+
+### Web console
+
+- **Windows**: extract `cover-ui_<version>_windows_<arch>.zip` and run
+  `cover-ui.exe`. **Linux/macOS**: extract the matching `cover-ui` archive and
+  run `cover-ui`.
+- From a checkout: `go run ./cmd/cover ui`. With an installed CLI: `cover ui`.
+- The console listens on `http://127.0.0.1:18080` by default. Use `--port 0` to
+  pick a free port, `--no-browser` to only print the link, and `--data-dir DIR`
+  for an isolated data directory.
+- Open the complete link printed by the terminal; it contains the access token,
+  so do not share it. Closing the page does not stop proxies; Ctrl+C stops the
+  management process and all of its listeners. Do not run two management
+  processes against the same data directory.
+
+### Management data
+
+The desktop app and the web console share the `cover-ui` config directory:
+`%USERPROFILE%\.config\cover-ui` on Windows and `$XDG_CONFIG_HOME/cover-ui`
+(usually `~/.config/cover-ui`) on Linux. Data from the old Windows
+`%APPDATA%\cover-ui` location is migrated on upgrade when the new directory is
+empty. The directory holds local tokens, glossaries and client backups that may
+include original credentials; restrict its permissions and never commit or share
+it. Proxy statistics are cumulative for the current running instance and reset
+when it restarts.
+
 ## Quick start
+
+### Desktop or web console
+
+1. Pick a provider: the two built-in account-login providers use the official
+   Codex or Claude Code login, or add your own API URL, protocol and key.
+2. Create a proxy on its own local port and choose its model. API keys are stored
+   in the OS credential store by default; tick "session only" to keep a key in
+   memory for the current run only.
+3. Review the global glossary, subscription glossaries and per-proxy glossaries.
+4. Start the proxy, open the client's Agent tab, preview the configuration and
+   write it. Restart the client and verify.
+5. Stop the proxy and unbind the client before editing, switching or deleting
+   it. Deleting a bound proxy unbinds the client and restores its configuration
+   first.
+
+The management UI only handles uncompressed HTTP JSON and SSE, and does not
+translate between protocols.
+
+### CLI
 
 ```sh
 cover init             # write ~/.config/cover/config.yaml
@@ -122,6 +219,7 @@ configuration is documented in [`configs/config.example.yaml`](configs/config.ex
 | --- | --- |
 | `cover install` | Configure clients, shell exports, and the background proxy |
 | `cover init` | Create the configuration file |
+| `cover ui [--port 18080] [--data-dir DIR] [--no-browser]` | Start the local web console |
 | `cover start [--detach]` | Start Cover in the foreground or background |
 | `cover stop` | Stop the background process |
 | `cover restart` | Restart it in the background |
@@ -156,28 +254,82 @@ New connections can fail briefly during restart; this is not a zero-downtime
 handover. `cover status` and `cover doctor` report when the running daemon
 differs from the installed binary.
 
-On Linux/macOS, `cover update` downloads a published release over HTTPS,
-verifies its SHA-256 against the release checksums, validates the candidate,
-and saves the current binary for rollback. If the restarted daemon fails its
-health check, Cover restores the previous binary and attempts to restart it.
-The desktop app checks the latest release when it starts (and every six hours).
-It shows an update banner; after confirmation it downloads and verifies the
-desktop archive, replaces the binary through a small updater helper, restarts,
-and falls back to the previous binary if replacement fails. Auto-update on the
-desktop is available for Linux amd64 and Windows amd64 builds.
-Configuration is preserved. Windows CLI users should stop Cover and rerun the
-release installer. Updates use published releases, not unreleased commits on
-`main`; checksums detect damaged downloads but are not independent signatures.
+## Providers and proxies
 
-### Release workflow
+The management UI organizes configuration in three layers:
 
-Pushing a `vX.Y.Z` tag publishes the release. You can also run the **Release**
-workflow manually from GitHub Actions and choose `patch`, `minor`, or `major`;
-CI then tags the selected branch's current commit with the next version. The
-workflow builds the CLI, management UI, and Linux/Windows desktop archives,
-then publishes them with SHA-256 checksums and release notes. The desktop
-update repository is baked into the build from `GITHUB_REPOSITORY`, so releases
-from forks check the correct repository.
+- a **provider** is an upstream API: its URL, protocol capabilities, key and
+  models;
+- a **proxy** is a local listener on its own port with its own local token,
+  forwarding to a provider through one protocol with one fixed model;
+- a **binding** points a client at a proxy.
+
+A provider can carry several protocol capabilities (for example OpenAI
+Responses and Anthropic Messages), each with its own URL and models; each proxy
+uses exactly one of them. Tick "all protocols use the same API URL" and, when
+several protocols share one URL, "all protocols share the model list" to enter
+them once instead of per protocol. Saving a provider creates one loopback proxy
+per protocol that has models (or uses account login); protocol-qualified names
+distinguish the default proxies created this way. OpenAI-compatible endpoints
+usually include `/v1`; Anthropic endpoints usually use the domain root. Plain
+HTTP is allowed only for loopback endpoints. Fetching models queries one page
+and does not prove that a model supports tools or streaming; add model IDs
+manually when needed.
+
+Each proxy gives its client an independent local token, and the upstream API key
+is stored in the OS credential store (Windows Credential Manager or Linux
+Secret Service) by default; tick "session only" to keep the key in memory for
+the current run. Proxies start with Cover by default, and this can be unticked
+per proxy. Strict mode (on by default) blocks recognizable inline media such as
+images; it does not perform OCR or inspect binary content. A proxy bound to a
+client must be unbound and stopped before its provider or models can be edited;
+global glossaries and subscriptions apply to new requests, while per-proxy rules
+follow the same unbound-and-stopped rule.
+
+### Account login providers (Codex, Claude Code)
+
+Cover ships with two default providers, **Codex · account login** and
+**Claude Code · account login**, each with a default proxy. They were added once
+on first upgrade and are not recreated after deletion. They store only the
+official endpoint and protocol, never an account token:
+
+- **Codex** uses the Responses protocol and writes the local
+  `model_providers.cover` entry with `requires_openai_auth = true`,
+  `supports_websockets = false` and `enable_request_compression = false`. It
+  does not read or copy the existing login, and no Cover API key is needed.
+- **Claude Code** uses Anthropic Messages and only points
+  `ANTHROPIC_BASE_URL` at the proxy, preserving claude.ai credentials. The proxy
+  forwards `Authorization`, `anthropic-beta` and `anthropic-version`. If an
+  environment variable or `apiKeyHelper` sets an API key, Claude Code may prefer
+  it; check with `claude auth status`.
+
+Account tokens are only forwarded to the corresponding official endpoint (OpenAI
+or Anthropic); request bodies are still redacted. You can add such a provider
+manually by ticking the official-auth passthrough option for an OpenAI Responses
+or Anthropic Messages capability.
+
+## Rule subscriptions
+
+The global glossary page in the management UI can add read-only rule
+subscriptions. Each subscription has a name, an HTTPS URL, a refresh interval
+(manual, 6 hours, 24 hours, or 7 days) and whether to apply updates automatically.
+
+Supported formats are `cover.rules/v1` JSON (`schema`, `revision`, `rules`), a
+plain rule array, or one rule per line as TXT. Each subscription rule has only
+`value`, `regex` and `ignoreCase`; custom replacement text is not supported.
+Matches use Cover's `⟦RG:…⟧` placeholder and are restored within the session.
+Limits are 2 MiB per file, 5,000 rules, and 4,096 characters per value.
+
+By default a sync stores a pending snapshot and shows the added and removed
+rules; click apply to make it active, or discard or roll back to the previous
+version. Subscription rules merge and dedupe with local rules and stop applying
+when the subscription is disabled or deleted. Enabled subscriptions whose
+interval has elapsed sync automatically when the UI opens; use sync now to
+refresh manually. Non-loopback URLs must be HTTPS; HTTP is allowed only for
+localhost. Cover does not send an `Authorization` header, and the bundled server
+passes its token in the URL — treat the URL as a secret. Rule conversion and
+self-hosting instructions are in
+[docs/subscriptions/README.zh.md](docs/subscriptions/README.zh.md) (Chinese).
 
 ## Privacy policies
 
@@ -561,6 +713,34 @@ Cover forwards request methods, paths, queries, and headers to the configured
 upstream. Existing provider authentication still works because Cover does not
 rewrite authentication headers.
 
+The desktop and web console write client configurations from their Agent tabs
+(`Codex`, `Claude Code`, `DSH Desktop`, `DSH Web`, `Copilot CLI`,
+`VS Code Copilot Chat`). An Agent tab lists the proxies currently bound to that
+client and the compatible proxies that can be bound, and offers preview, bind,
+unbind, start and restore-original actions. The manual setups below are
+equivalent and useful for CLI-only installs.
+
+- Codex and Claude Code are single-slot: a client points at one proxy at a time,
+  and binding another switches it. The previous proxy can still serve other
+  clients.
+- Copilot CLI, VS Code Copilot Chat, DSH Desktop and DSH Web are multi-slot: one
+  proxy can be bound to several compatible clients, and one client can use
+  several Cover proxies.
+- A bound proxy must be unbound before it can be edited. Deleting a bound proxy
+  unbinds the client and restores its configuration first.
+- Codex and Claude Code detect external edits to their configuration files
+  before writing or restoring and report a conflict instead of overwriting. From
+  the conflict prompt, force restore or rebind saves the modified current file
+  under `agent-backups/conflicts/` and rebuilds from the original baseline.
+- DSH, Copilot CLI and VS Code Copilot Chat use targeted cleanup: Cover removes
+  or rewrites only its own entries (for DSH, also its `COVER_DSH_LOCAL_KEY*`
+  lines in `~/.dsh/.env`), preserving other plugins, providers, models and
+  environment variables, and does not report conflicts for external edits.
+- Client badges rely on real installation evidence (PATH executables and, on
+  Windows, store-app Codex and uninstall-registry DeepSeek Harness entries), not
+  just the presence of a config directory. Launching a client still needs the
+  command on PATH.
+
 ### Codex and Codex Router
 
 Codex uses the Responses API. Add a user-level provider to
@@ -601,6 +781,12 @@ Responses API [`encrypted_content`](https://developers.openai.com/api/docs/guide
 fields are opaque and cryptographically verified. Cover leaves them unchanged
 during request scanning and response restoration.
 
+If the upstream is a LiteLLM-style router to a service such as DeepSeek that
+rejects the Responses `text.verbosity` field, tick "remove Responses
+`text.verbosity`" on the proxy card in the Codex tab. It takes effect
+immediately without unbinding or stopping the proxy, applies to every Responses
+request through that proxy, and preserves fields such as `text.format`.
+
 ### Claude Code, SDKs, and other clients
 
 ```sh
@@ -621,6 +807,60 @@ client = anthropic.Anthropic(base_url="http://127.0.0.1:8317", api_key=os.enviro
 
 Cursor and other applications can use the same endpoint when they expose an
 API base URL setting. Confirm routing with `cover doctor` or `cover monitor`.
+
+The UI binding for Claude Code writes `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL` and `model`. Automatic model discovery
+in `/model` is off by default and only includes IDs containing `claude` or
+`anthropic`; a model such as `deepseek-flash` does not appear there but is used
+as the default for new sessions. Switch manually with
+`/model deepseek-flash` or `claude --model deepseek-flash`.
+
+### DeepSeek Harness
+
+DeepSeek Harness (DSH) is bound per profile: the **DSH Desktop** Agent group is
+the `desktop` profile, **DSH Web** is `web`, and other profiles appear as
+`DSH · <profile>`. One proxy can be bound to Desktop and Web at the same time
+without one overwriting the other. No environment variables need to be set by
+hand; the Agent tab writes the client configuration.
+
+- Cover maintains local tokens for all bound profiles in the shared
+  `~/.dsh/.env`: unbinding one profile removes only Cover's own
+  `COVER_DSH_LOCAL_KEY*` lines for it and leaves other profiles' tokens and all
+  other variables alone.
+- DSH's `cordis.patch.yml` contains other plugins' configuration as well, so
+  binding, rebinding and unbinding add or remove only Cover's own
+  `llm-pi-ai-cover*` entries. Changes by other plugins during a binding are
+  preserved and do not raise a conflict.
+- An older shared `dsh` binding shows as "DeepSeek Harness (legacy binding)";
+  unbind it and rebind through the DSH Desktop or DSH Web group.
+- Restart DeepSeek Harness after binding so it picks up the new configuration.
+- To let DSH receive images, unbind the client and stop the proxy, edit the
+  proxy, untick strict mode (blocking recognizable inline media), save, start
+  the proxy and rebind. Cover then writes `input: [text, image]` into the DSH
+  model entry. The upstream model itself must also accept image input.
+- Custom proxies forward the caller's (agent or SDK) `User-Agent` unchanged to
+  the upstream; other unnecessary headers such as `Cookie`, `X-Forwarded-For`
+  and `X-Secret` are still not forwarded.
+
+### Copilot CLI
+
+Binding writes model entries into `~/.copilot/providers.json` with a readable
+`name` (`Cover · <proxy> · <model>`). Restart the CLI and pick the model under
+"Local and self-hosted" in `/model`, search by name, or run
+`copilot --model <provider>/<model>`. VS Code's Copilot Chat model picker does
+not read this file; it uses `chatLanguageModels.json` below.
+
+### VS Code Copilot Chat
+
+Copilot Chat uses a separate file, `chatLanguageModels.json` (on Windows
+`%APPDATA%\Code\User\chatLanguageModels.json`; set `COVER_VSCODE_USER_DIR` to
+override the user directory). Binding appends a `vendor: customendpoint`
+provider group whose model names are `Cover · <proxy> · <model>`. The local token
+is written into the model's `requestHeaders` as `X-Cover-Token`, and the file is
+saved with 0600 permissions; no `apiKey` is written. Select a Cover model in the
+Copilot Chat model picker and reload the VS Code window if needed. Token limits
+default to 128000 input and 16000 output; when the original file has a model
+with the same id, its context window and maximum output are reused.
 
 ### Pi and Oh My Pi
 
@@ -662,7 +902,7 @@ The original provider configuration must support direct connections.
 OMP users can add this repository as a marketplace:
 
 ```sh
-omp plugin marketplace add DavidCarliez/cover
+omp plugin marketplace add anwesc/cover
 omp plugin install cover-plugin@cover
 ```
 
@@ -702,6 +942,12 @@ Cover protects values selected by enabled rules and detectors in JSON bodies
 that actually pass through the proxy. Selected numeric fields are supported;
 unknown content is not blocked merely because no rule recognizes it.
 Fail-closed parsing and detector errors do not prevent detection false negatives.
+
+The desktop app and web console are local management surfaces over the same
+engine; they do not relax these boundaries. Management data (local tokens,
+glossaries and client configuration backups that can contain original
+credentials) stays in the shared `cover-ui` directory. Restrict its permissions,
+never commit or share it, and treat conflict backups as sensitive.
 
 Data can still leave the machine when it appears in:
 
@@ -778,6 +1024,49 @@ context without review. Zero matches is not a statement that content is public.
 
 Read [`SECURITY.md`](SECURITY.md) before reporting a vulnerability. Please use
 the private reporting route described there rather than opening a public issue.
+
+## Updates
+
+### CLI
+
+On Linux/macOS, `cover update` downloads a published release over HTTPS,
+verifies its SHA-256 against the release checksums, validates the candidate,
+and saves the current binary for rollback. If the restarted daemon fails its
+health check, Cover restores the previous binary and attempts to restart it.
+Windows CLI users should stop Cover and rerun the release installer.
+Configuration is preserved.
+
+### Desktop app
+
+The desktop app checks the latest release when it starts and every six hours.
+When an update is available it shows a banner; after confirmation it downloads
+and verifies the desktop archive, replaces the binary through a small updater
+helper, restarts, and falls back to the previous binary if replacement fails.
+Auto-update on the desktop is available for Linux amd64 and Windows amd64
+builds.
+
+The desktop settings **版本与更新** section provides an explicit **检查更新**
+button with the current version, the update source used, and an up-to-date,
+update-found or error status. It also offers a stable or pre-release update
+channel (pre-release uses the GitHub source) and an ordered fallback chain of
+update sources. A source can be `owner/repo` or an HTTPS releases URL; an empty
+value uses the built-in official source,
+`https://github.com/anwesc/cover/releases`. Saving re-checks immediately. Only
+use trusted custom sources; checksums detect damaged downloads but are not
+independent signatures.
+
+Updates use published releases, not unreleased commits on `main`. Configuration
+is preserved by both update paths.
+
+### Release workflow
+
+Pushing a `vX.Y.Z` tag publishes the release. You can also run the **Release**
+workflow manually from GitHub Actions and choose `patch`, `minor`, or `major`;
+CI then tags the selected branch's current commit with the next version. The
+workflow builds the CLI, management UI, and Linux/Windows desktop archives,
+then publishes them with SHA-256 checksums and release notes. The desktop
+update repository is baked into the build from `GITHUB_REPOSITORY`, so releases
+from forks check the correct repository.
 
 ## Project
 

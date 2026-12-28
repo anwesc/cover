@@ -1,6 +1,6 @@
 # Cover Plugin for Pi and Oh My Pi
 
-`cover-plugin` connects [Cover](https://github.com/DavidCarliez/cover) to the Pi
+`cover-plugin` connects [Cover](https://github.com/anwesc/cover) to the Pi
 and Oh My Pi model-provider systems. Cover remains the local privacy boundary;
 the plugin only manages provider routing, health, and commands.
 
@@ -13,7 +13,7 @@ pi install npm:cover-plugin
 omp plugin install cover-plugin
 
 # Or use the Cover marketplace
-omp plugin marketplace add DavidCarliez/cover
+omp plugin marketplace add anwesc/cover
 omp plugin install cover-plugin@cover
 ```
 

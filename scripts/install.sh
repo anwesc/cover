@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install a verified Cover release binary, then configure the selected clients.
 #
-#   curl -fsSL https://raw.githubusercontent.com/DavidCarliez/cover/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/anwesc/cover/main/scripts/install.sh | bash
 #
 # Environment overrides:
 #   COVER_VERSION     release tag to install, e.g. v0.1.0 (default: latest)
@@ -15,7 +15,7 @@ set -euo pipefail
 # network runs nothing instead of a partial script.
 main() {
 
-GITHUB_REPO="${COVER_GITHUB_REPO:-DavidCarliez/cover}"
+GITHUB_REPO="${COVER_GITHUB_REPO:-anwesc/cover}"
 LATEST_URL="${COVER_LATEST_URL:-https://github.com/${GITHUB_REPO}/releases/latest}"
 RELEASE_BASE_URL="${COVER_RELEASE_BASE_URL:-https://github.com/${GITHUB_REPO}/releases/download}"
 BIN_DIR="${COVER_BIN_DIR:-${HOME}/.local/bin}"

@@ -13,7 +13,7 @@ no formal LTS policy yet; please use the most recent version.
 **Please do not report security vulnerabilities through public GitHub issues.**
 
 Use Cover's private
-[GitHub vulnerability reporting form](https://github.com/DavidCarliez/cover/security/advisories/new)
+[GitHub vulnerability reporting form](https://github.com/anwesc/cover/security/advisories/new)
 with:
 
 - A description of the vulnerability and its potential impact

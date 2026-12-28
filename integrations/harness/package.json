@@ -28,13 +28,13 @@
   ],
   "author": "David Carliez",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/DavidCarliez/cover#pi-and-oh-my-pi",
+  "homepage": "https://github.com/anwesc/cover#pi-and-oh-my-pi",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DavidCarliez/cover.git",
+    "url": "git+https://github.com/anwesc/cover.git",
     "directory": "integrations/harness"
   },
-  "bugs": "https://github.com/DavidCarliez/cover/issues",
+  "bugs": "https://github.com/anwesc/cover/issues",
   "engines": {
     "node": ">=20"
   },
