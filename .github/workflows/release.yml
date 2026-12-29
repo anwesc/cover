@@ -37,7 +37,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             tag="$GITHUB_REF_NAME"
           else
-            latest="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"
+            latest="$(git tag --list 'v[0-9]*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++ {print}')"
             if [[ -z "$latest" ]]; then
               echo "No vX.Y.Z tag exists" >&2
               exit 1
@@ -96,15 +96,27 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
 
-      - name: Prepare native OCR assets and desktop pins
+      - name: Build and publish desktop candidates only
+        if: contains(needs.prepare.outputs.tag, '-')
+        timeout-minutes: 12
         env:
-          OCR_TAG: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64
-          bash tools/ocr_native/assets.sh
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9.-]+$ ]]
+          export CGO_ENABLED=0 GOARCH=amd64
+          flags="-s -w -X main.version=${TAG#v} -X main.commit=$(git rev-parse HEAD) -X main.date=$(date -u +%FT%TZ) -X main.updateRepository=$GITHUB_REPOSITORY"
+          GOOS=windows go build -C cmd/cover-desktop -trimpath -tags production -ldflags="$flags -H windowsgui" -o "$RUNNER_TEMP/cover-desktop.exe" .
+          GOOS=linux go build -C cmd/cover-desktop -trimpath -tags production,purego -ldflags="$flags" -o "$RUNNER_TEMP/cover-desktop" .
+          cd "$RUNNER_TEMP"
+          zip -q "cover-desktop_${TAG#v}_windows_amd64.zip" cover-desktop.exe
+          tar czf "cover-desktop_${TAG#v}_linux_amd64.tar.gz" cover-desktop
+          sha256sum cover-desktop_*.zip cover-desktop_*.tar.gz > checksums.txt
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "Cover Desktop $TAG" --notes 'Desktop only. Native OCR components (ocr-1.0.0) are downloaded and verified on startup. Image redaction remains opt-in.' cover-desktop_*.zip cover-desktop_*.tar.gz checksums.txt
 
       - name: Release binaries and checksums
+        if: ${{ !contains(needs.prepare.outputs.tag, '-') }}
         uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
           distribution: goreleaser
