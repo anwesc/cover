@@ -129,7 +129,21 @@ func (b *bridge) checkUpdate(ctx context.Context) (updateInfo, error) {
 	return info, err
 }
 
-func (b *bridge) installUpdate(ctx context.Context) error {
+type updateProgress struct {
+	Stage    string `json:"stage"`
+	Received int64  `json:"received"`
+	Total    int64  `json:"total"`
+}
+
+func (b *bridge) installUpdate(ctx context.Context) (err error) {
+	if !b.progress.CompareAndSwap(nil, &updateProgress{Stage: "checking"}) {
+		return errors.New("正在更新，请勿重复安装")
+	}
+	defer func() {
+		if err != nil {
+			b.progress.Store(nil)
+		}
+	}()
 	if version == "dev" {
 		return errors.New("开发版本不提供自动更新")
 	}
@@ -141,10 +155,17 @@ func (b *bridge) installUpdate(ctx context.Context) error {
 		return fmt.Errorf("当前已是最新版本 (%s)", version)
 	}
 	tag := info.Latest
-	candidate, err := updater.FetchDesktop(ctx, updateHTTPClient(), base, tag, runtime.GOOS, runtime.GOARCH)
+	candidate, err := updater.FetchDesktopWithProgress(ctx, updateHTTPClient(), base, tag, runtime.GOOS, runtime.GOARCH, func(received, total int64) {
+		stage := "downloading"
+		if total > 0 && received == total {
+			stage = "verifying"
+		}
+		b.progress.Store(&updateProgress{Stage: stage, Received: received, Total: total})
+	})
 	if err != nil {
 		return fmt.Errorf("下载更新失败: %w", err)
 	}
+	b.progress.Store(&updateProgress{Stage: "installing"})
 	return stageDesktopUpdate(candidate)
 }
 

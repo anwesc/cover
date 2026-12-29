@@ -23,7 +23,24 @@ const maxBinary = 128 << 20
 
 var tagPattern = regexp.MustCompile(`^v[0-9][0-9A-Za-z._-]*$`)
 
-func get(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, error) {
+type DownloadProgress func(received, total int64)
+
+type progressReader struct {
+	io.Reader
+	received, total int64
+	report          DownloadProgress
+}
+
+func (p *progressReader) Read(buf []byte) (int, error) {
+	n, err := p.Reader.Read(buf)
+	if n > 0 {
+		p.received += int64(n)
+		p.report(p.received, p.total)
+	}
+	return n, err
+}
+
+func get(ctx context.Context, client *http.Client, url string, limit int64, report DownloadProgress) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -36,7 +53,12 @@ func get(ctx context.Context, client *http.Client, url string, limit int64) ([]b
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("release download returned HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	reader := io.LimitReader(resp.Body, limit+1)
+	if report != nil {
+		report(0, resp.ContentLength)
+		reader = &progressReader{Reader: reader, total: resp.ContentLength, report: report}
+	}
+	body, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -74,12 +96,16 @@ func Fetch(ctx context.Context, client *http.Client, base, tag, goos, arch strin
 		binary = "cover.exe"
 	}
 	asset := "cover_" + strings.TrimPrefix(tag, "v") + "_" + goos + "_" + arch + ext
-	return fetch(ctx, client, base, tag, asset, binary, ext)
+	return fetch(ctx, client, base, tag, asset, binary, ext, nil)
 }
 
 // FetchDesktop downloads the desktop application archive for a supported
 // release. Archives are published next to the CLI archives in the same release.
 func FetchDesktop(ctx context.Context, client *http.Client, base, tag, goos, arch string) ([]byte, error) {
+	return FetchDesktopWithProgress(ctx, client, base, tag, goos, arch, nil)
+}
+
+func FetchDesktopWithProgress(ctx context.Context, client *http.Client, base, tag, goos, arch string, report DownloadProgress) ([]byte, error) {
 	if !((goos == "linux" || goos == "windows") && arch == "amd64") {
 		return nil, fmt.Errorf("desktop update is not published for %s/%s", goos, arch)
 	}
@@ -90,15 +116,15 @@ func FetchDesktop(ctx context.Context, client *http.Client, base, tag, goos, arc
 		binary = "cover-desktop.exe"
 	}
 	asset := "cover-desktop_" + strings.TrimPrefix(tag, "v") + "_" + goos + "_" + arch + ext
-	return fetch(ctx, client, base, tag, asset, binary, ext)
+	return fetch(ctx, client, base, tag, asset, binary, ext, report)
 }
 
-func fetch(ctx context.Context, client *http.Client, base, tag, asset, binary, ext string) ([]byte, error) {
+func fetch(ctx context.Context, client *http.Client, base, tag, asset, binary, ext string, report DownloadProgress) ([]byte, error) {
 	if !tagPattern.MatchString(tag) {
 		return nil, fmt.Errorf("invalid release tag")
 	}
 	root := base + "/download/" + tag + "/"
-	checks, err := get(ctx, client, root+"checksums.txt", 1<<20)
+	checks, err := get(ctx, client, root+"checksums.txt", 1<<20, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +141,12 @@ func fetch(ctx context.Context, client *http.Client, base, tag, asset, binary, e
 	if decoded, err := hex.DecodeString(expected); err != nil || len(decoded) != sha256.Size {
 		return nil, fmt.Errorf("release checksum is missing or invalid")
 	}
-	archive, err := get(ctx, client, root+asset, maxBinary)
+	archive, err := get(ctx, client, root+asset, maxBinary, report)
 	if err != nil {
 		return nil, err
+	}
+	if report != nil {
+		report(int64(len(archive)), int64(len(archive)))
 	}
 	sum := sha256.Sum256(archive)
 	if hex.EncodeToString(sum[:]) != expected {

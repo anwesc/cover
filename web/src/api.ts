@@ -11,10 +11,10 @@ export async function api<T = object>(
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Cover': token },
     body: JSON.stringify({ action, ...body }),
-    signal: AbortSignal.timeout(action === 'state' ? 8000 : 60000),
+    signal: AbortSignal.timeout(action === 'installUpdate' ? 600000 : action === 'state' ? 8000 : 60000),
   })
   const data = await response.json()
-  if (!response.ok || data.error)
+  if (!response.ok || data?.error)
     throw new Error(data.error || `请求失败 (${response.status})`)
   return data
 }

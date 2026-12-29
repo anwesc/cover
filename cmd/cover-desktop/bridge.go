@@ -4,20 +4,23 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"github.com/DavidCarliez/cover/internal/ocrbundle"
 	"github.com/DavidCarliez/cover/internal/uimanager"
 	"github.com/DavidCarliez/cover/web"
 	"io"
 	"io/fs"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
 // Wails delivers requests in process. No loopback management listener.
 type bridge struct {
-	manager *uimanager.Manager
-	prefs   store
-	token   string
-	quit    func()
+	progress atomic.Pointer[updateProgress]
+	manager  *uimanager.Manager
+	prefs    store
+	token    string
+	quit     func()
 }
 
 func (b *bridge) assets() http.Handler {
@@ -58,6 +61,12 @@ func (b *bridge) assets() http.Handler {
 				}
 			case "updateCheck":
 				out, e = b.checkUpdate(r.Context())
+			case "updateProgress":
+				out = b.progress.Load()
+			case "ocrStatus":
+				out = ocrbundle.Snapshot()
+			case "ocrVerify", "ocrRepair":
+				out = ocrbundle.Run(q.Action == "ocrRepair")
 			case "installUpdate":
 				e = b.installUpdate(r.Context())
 				out = map[string]bool{"restarting": e == nil}

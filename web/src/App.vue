@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import UpdateMeter from './UpdateMeter.vue';
+import OcrStatus from './OcrStatus.vue';
+import { installing as updateBusy, downloadUpdate } from './updateProgress';
 import { computed, reactive, ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import {
   ShieldCheck,
@@ -63,8 +66,7 @@ const modal = ref<HTMLDialogElement>(),
   warning = ref(false);
 const autostartPrefs = ref<Preferences>(),
   autostartChoice = ref(true),
-  updateInfo = ref<UpdateInfo>(),
-  updateBusy = ref(false);
+  updateInfo = ref<UpdateInfo>();
 let toastTimer: number,
   pollTimer: number,
   updateTimer = 0,
@@ -451,12 +453,10 @@ async function installUpdate() {
   const info = updateInfo.value;
   if (!info?.available || updateBusy.value) return;
   if (!confirm(`下载并安装 Cover ${info.latest}？安装完成后 Cover 会自动重启。`)) return;
-  updateBusy.value = true;
   try {
-    await api('installUpdate');
+    await downloadUpdate();
     notice('更新已下载并校验，Cover 即将重启');
   } catch (e) {
-    updateBusy.value = false;
     notice(`更新失败：${e}`, true);
   }
 }
@@ -933,6 +933,7 @@ watch(page, () => window.scrollTo(0, 0));
         >发现新版本 <strong>{{ updateInfo.latest }}</strong
         >（当前 {{ updateInfo.current }}）<template v-if="updateInfo.source"> · {{ updateInfo.source }}</template></span
       >
+      <UpdateMeter v-if="updateBusy" />
       <button class="soft" :disabled="updateBusy" @click="installUpdate">
         {{ updateBusy ? '正在更新…' : '下载并安装' }}
       </button>
@@ -1611,6 +1612,7 @@ watch(page, () => window.scrollTo(0, 0));
             </select>
           </label>
           <small v-if="!proxy.strict && proxy.redactImages" class="field-hint">Go 原生 OCR · 仅支持内联正向静态 PNG、无 EXIF 的 JPEG，最多 420 万像素，单边不超过 4096。识别失败、无文字或组件缺失时阻断。可能漏检，不保护人脸、二维码；未命中仍发送重编码图片。</small>
+          <OcrStatus v-if="desktop && !proxy.strict && proxy.redactImages" compact />
           <small v-if="!proxy.strict" class="field-hint">DSH 重新接入后会声明支持图片输入。</small>
         </div>
         <details class="rules-details">

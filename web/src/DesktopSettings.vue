@@ -11,6 +11,9 @@ import {
   Check,
 } from 'lucide-vue-next'
 import { api } from './api'
+import UpdateMeter from './UpdateMeter.vue'
+import OcrStatus from './OcrStatus.vue'
+import { installing, downloadUpdate } from './updateProgress'
 import { availablePreferences, type Preferences, type Theme, type UpdateInfo } from './desktop'
 
 const theme = defineModel<Theme>({ required: true })
@@ -37,7 +40,6 @@ const saving = ref(false)
 const update = ref<UpdateInfo>()
 const updateProblem = ref('')
 const checking = ref(false)
-const installing = ref(false)
 const sourcesDraft = ref('')
 const savingSources = ref(false)
 const updateStatus = computed(() => {
@@ -134,12 +136,10 @@ async function installUpdate() {
   const info = update.value
   if (!info?.available || installing.value) return
   if (!confirm(`下载并安装 Cover ${info.latest}？安装完成后 Cover 会自动重启。`)) return
-  installing.value = true
   try {
-    await api('installUpdate')
+    await downloadUpdate()
     emit('notice', '更新已下载并校验，Cover 即将重启', false)
   } catch (e) {
-    installing.value = false
     emit('notice', `更新失败：${e}`, true)
   }
 }
@@ -237,14 +237,15 @@ async function installUpdate() {
             <small v-if="updateProblem" class="update-problem">{{ updateProblem }}</small>
             <small v-else>{{ updateStatus }}</small>
           </div>
-          <button class="soft" :disabled="checking" @click="checkUpdate">
+          <button class="soft" :disabled="checking || installing" @click="checkUpdate">
             {{ checking ? '检查中…' : '检查更新' }}
           </button>
         </div>
-        <div v-if="update?.available" class="setting">
+        <div v-if="update?.available || installing" class="setting">
           <div class="setting-copy grow">
-            <strong>发现新版本 {{ update.latest }}</strong>
-            <small>下载并校验后会替换当前程序并自动重启。</small>
+            <strong v-if="update?.available">发现新版本 {{ update.latest }}</strong>
+            <UpdateMeter v-if="installing" />
+            <small v-else>下载并校验后会替换当前程序并自动重启。</small>
           </div>
           <button class="primary" :disabled="installing" @click="installUpdate">
             {{ installing ? '正在更新…' : '下载并安装' }}
@@ -274,6 +275,7 @@ async function installUpdate() {
           </button>
         </div>
       </div>
+      <OcrStatus />
     </article>
     <div v-else-if="problem"
  class="alert row tray-alert" role="alert">

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckUsesLatestRelease(t *testing.T) {
@@ -53,5 +54,42 @@ func TestFetchDesktopVerifiesNamedArchive(t *testing.T) {
 	}
 	if _, err = FetchDesktop(context.Background(), server.Client(), server.URL, "v1.2.3", "darwin", "amd64"); err == nil {
 		t.Fatal("unsupported desktop platform was accepted")
+	}
+}
+
+func TestDownloadProgress(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprintf("known=%t", known), func(t *testing.T) {
+			resume := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if known {
+					w.Header().Set("Content-Length", "6")
+				}
+				fmt.Fprint(w, "abc")
+				w.(http.Flusher).Flush()
+				select {
+				case <-resume:
+				case <-r.Context().Done():
+					return
+				}
+				fmt.Fprint(w, "def")
+			}))
+			defer srv.Close()
+			client := srv.Client()
+			client.Timeout = 5 * time.Second
+			var last int64
+			body, err := get(context.Background(), client, srv.URL, 6, func(n, total int64) {
+				if n < last || (known && total != 6) || (!known && total != -1) {
+					t.Errorf("unexpected progress %d/%d", n, total)
+				}
+				if n == 3 && last < 3 {
+					close(resume)
+				}
+				last = n
+			})
+			if err != nil || last != 6 || string(body) != "abcdef" {
+				t.Fatalf("download %q, %d: %v", body, last, err)
+			}
+		})
 	}
 }

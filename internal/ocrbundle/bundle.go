@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 )
 
 // Set by release builds. Each digest independently versions one raw asset.
@@ -60,23 +59,9 @@ func current(root string) string {
 }
 func Dir(exe string) string { root := filepath.Join(filepath.Dir(exe), "ocr"); return current(root) }
 func Start() {
-	if Release == "" {
-		return
-	}
-	exe, e := os.Executable()
-	if e != nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		err := syncFiles(ctx, filepath.Join(filepath.Dir(exe), "ocr"), "https://github.com/"+Repository+"/releases/download/"+Release+"/", []string{Worker, Runtime, Detection, Recognition, Dictionary})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "OCR component update failed:", err)
-		}
-	}()
+	Run(true)
 }
-func syncFiles(ctx context.Context, root, url string, hashes []string) error {
+func syncFiles(ctx context.Context, root, url string, hashes []string, repair bool, p *transfer) error {
 	if len(hashes) != 5 {
 		return errors.New("invalid manifest")
 	}
@@ -85,20 +70,30 @@ func syncFiles(ctx context.Context, root, url string, hashes []string) error {
 			return errors.New("invalid digest")
 		}
 	}
-	if err := os.MkdirAll(root, 0755); err != nil {
-		return err
-	}
 	old := current(root)
 	names := files()
-	ok := true
+	reuse := make([]bool, len(names))
 	for i, name := range names {
-		if !matches(filepath.Join(old, name), hashes[i]) {
-			ok = false
-			break
+		p.File = name
+		p.publish()
+		path := filepath.Join(old, name)
+		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
+			p.Size += st.Size()
+		}
+		reuse[i] = matches(path, hashes[i])
+		if reuse[i] {
+			p.Verified++
+		} else {
+			p.Missing = append(p.Missing, name)
+			p.Total += p.sizes[i]
 		}
 	}
-	if ok {
+	p.File = ""
+	if p.Verified == len(names) || !repair {
 		return nil
+	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return err
 	}
 	tmp, err := os.MkdirTemp(root, ".pending-")
 	if err != nil {
@@ -112,9 +107,15 @@ func syncFiles(ctx context.Context, root, url string, hashes []string) error {
 		dst := filepath.Join(tmp, name)
 		src := filepath.Join(old, name)
 		var in io.ReadCloser
-		if matches(src, hashes[i]) {
+		p.File = name
+		if reuse[i] {
+			p.Stage = "staging"
+			p.publish()
 			in, err = os.Open(src)
 		} else {
+			p.Stage = "downloading"
+			p.Index++
+			p.publish()
 			req, e := http.NewRequestWithContext(ctx, "GET", url+Asset(i), nil)
 			if e != nil {
 				return e
@@ -141,13 +142,22 @@ func syncFiles(ctx context.Context, root, url string, hashes []string) error {
 			in.Close()
 			return e
 		}
-		_, e = io.Copy(f, io.LimitReader(in, (128<<20)+1))
+		reader := io.LimitReader(in, (128<<20)+1)
+		if !reuse[i] {
+			reader = io.TeeReader(reader, p)
+		}
+		_, e = io.Copy(f, reader)
 		in.Close()
 		ce := f.Close()
+		p.Stage = "verifying"
+		p.publish()
 		if e != nil || ce != nil || !matches(dst, hashes[i]) {
 			return fmt.Errorf("invalid component %s", name)
 		}
 	}
+	p.Stage = "activating"
+	p.File = ""
+	p.publish()
 	id := digest(strings.NewReader(strings.Join(hashes, "") + filepath.Base(tmp)))
 	dir := filepath.Join(root, id)
 	if err = os.Rename(tmp, dir); err != nil {
@@ -169,5 +179,16 @@ func syncFiles(ctx context.Context, root, url string, hashes []string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return os.Rename(pointer.Name(), filepath.Join(root, "current"))
+	if err := os.Rename(pointer.Name(), filepath.Join(root, "current")); err != nil {
+		return err
+	}
+	p.Verified = len(names)
+	p.Missing = nil
+	p.Size = 0
+	for _, name := range names {
+		if st, e := os.Stat(filepath.Join(dir, name)); e == nil {
+			p.Size += st.Size()
+		}
+	}
+	return nil
 }
