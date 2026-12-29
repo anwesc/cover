@@ -16,13 +16,15 @@ func TestLiveEditDoesNotInterruptOldRequest(t *testing.T) {
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Model string `json:"model"`
+			Text map[string]string `json:"text"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, "invalid", 400)
 			return
 		}
-		if body.Model == "before" {
+		phase := "after"
+		if body.Text["verbosity"] != "" {
+			phase = "before"
 			entered <- struct{}{}
 			select {
 			case <-release:
@@ -31,7 +33,7 @@ func TestLiveEditDoesNotInterruptOldRequest(t *testing.T) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"model": body.Model})
+		json.NewEncoder(w).Encode(map[string]string{"phase": phase})
 	}))
 	defer upstream.Close()
 	m, err := Open(t.TempDir())
@@ -59,7 +61,7 @@ func TestLiveEditDoesNotInterruptOldRequest(t *testing.T) {
 	do(request{Action: "start", ID: p.ID})
 	url, token := bindingURL(p)+"/responses", m.cfg.Tokens[p.ID]
 	send := func() string {
-		req, _ := http.NewRequest("POST", url, strings.NewReader(`{"input":"hi"}`))
+		req, _ := http.NewRequest("POST", url, strings.NewReader(`{"input":"hi","text":{"verbosity":"low"}}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := (&http.Client{Timeout: 6 * time.Second}).Do(req)
 		if err != nil {
@@ -70,7 +72,7 @@ func TestLiveEditDoesNotInterruptOldRequest(t *testing.T) {
 		if json.NewDecoder(resp.Body).Decode(&got) != nil {
 			return resp.Status
 		}
-		return got["model"]
+		return got["phase"]
 	}
 	done := make(chan string, 1)
 	go func() { done <- send() }()
@@ -81,7 +83,12 @@ func TestLiveEditDoesNotInterruptOldRequest(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("upstream timeout")
 	}
-	p.Model = "after"
+	changed := p
+	changed.Model = "after"
+	if _, err = m.execute(context.Background(), request{Action: "proxy", Proxy: changed}); err == nil {
+		t.Fatal("changed model while running")
+	}
+	p.DropVerbosity = true
 	do(request{Action: "proxy", Proxy: p})
 	if got := send(); got != "after" {
 		t.Fatalf("new request: %s", got)
@@ -91,11 +98,15 @@ func TestLiveEditDoesNotInterruptOldRequest(t *testing.T) {
 		t.Fatalf("in flight: %s", got)
 	}
 	p.Rules = []proxy.Rule{{Regex: true, Value: "["}}
-	p.Model = "invalid"
 	if _, err = m.execute(context.Background(), request{Action: "proxy", Proxy: p}); err == nil {
 		t.Fatal("invalid rule accepted")
 	}
 	if got := send(); got != "after" {
 		t.Fatalf("rollback: %s", got)
+	}
+	do(request{Action: "stop", ID: p.ID})
+	do(request{Action: "proxy", Proxy: changed})
+	if saved, _ := m.cfg.proxy(p.ID); saved.Model != changed.Model {
+		t.Fatal("stopped proxy did not save model")
 	}
 }

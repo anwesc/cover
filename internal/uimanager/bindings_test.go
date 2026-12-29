@@ -80,7 +80,11 @@ func TestClientBindingsSharedAndSingleSlot(t *testing.T) {
 	prev := original.handler.Load()
 	p1.RedactImages = true
 	p1.Strict = false
-	p1.Model = "updated"
+	changedModel := p1
+	changedModel.Model = "updated"
+	if _, err = m.execute(context.Background(), request{Action: "proxy", Proxy: changedModel}); err == nil {
+		t.Fatal("changed model while running and bound")
+	}
 	p1.Rules = []proxy.Rule{{Value: "private-demo"}}
 	do(request{Action: "proxy", Proxy: p1})
 	if m.running[p1.ID] != original || prev == original.handler.Load() || m.cfg.Tokens[p1.ID] != token {

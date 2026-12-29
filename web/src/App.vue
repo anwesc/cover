@@ -145,6 +145,7 @@ const active = (id: string) =>
   state.value.proxies.some((p) => p.provider === id && status(p)?.running);
 const endpoint = (p: ProxyConfig) => address(p.port, proxyEndpoint(p)?.protocol);
 const originalProxy = computed(() => state.value.proxies.find(p => p.id === proxy.value?.id));
+const modelLocked = computed(() => !!originalProxy.value && !!status(originalProxy.value)?.running);
 const routeLocked = computed(() => !!originalProxy.value && boundAgents(originalProxy.value).length > 0);
 const linked = computed(() => proxy.value && source(proxy.value));
 const linkedEndpoint = computed(() => proxy.value && proxyEndpoint(proxy.value));
@@ -773,11 +774,11 @@ function proxyProviderChanged() {
   if (!providerEndpoints(source(q)).some((e) => e.protocol === q.protocol)) {
     q.protocol = providerEndpoints(source(q))[0]?.protocol || 'responses';
   }
-  q.model = proxyEndpoint(q)?.models[0] || '';
+  if (!modelLocked.value) q.model = proxyEndpoint(q)?.models[0] || '';
 }
 function proxyProtocolChanged() {
   const q = proxy.value!;
-  q.model = proxyEndpoint(q)?.models[0] || '';
+  if (!modelLocked.value) q.model = proxyEndpoint(q)?.models[0] || '';
 }
 function clientAction(p: ProxyConfig, action: string, agent?: string) {
   const client = agent || selectedAgent(p);
@@ -1584,6 +1585,7 @@ watch(page, () => window.scrollTo(0, 0));
             <span class="field-label">模型</span>
             <input
               v-model.trim="proxy.model"
+              :disabled="modelLocked"
               :required="!linkedEndpoint?.native"
               list="choices"
               :placeholder="linkedEndpoint?.native ? '留空由客户端指定' : '选择或手动输入模型 ID'"
@@ -1595,7 +1597,7 @@ watch(page, () => window.scrollTo(0, 0));
         </div>
         <small v-if="routeLocked" class="field-hint">已接入客户端。改端口、协议或供应商前请先解除全部接入，保存后重新接入兼容的客户端。修改名称、模型或图片能力后，客户端可能需要重新接入以同步。</small>
         <small v-else-if="originalProxy" class="field-hint">保存后请同步手动配置的客户端。更换供应商会刷新本地令牌，切换协议需检查客户端兼容性。</small>
-        <small v-if="originalProxy && status(originalProxy)?.running" class="field-hint">保存后新请求立即生效。换端口会自动切换监听，旧请求超过 3 秒可能中断。</small>
+        <small v-if="modelLocked" class="field-hint">代理运行中，停止后才能修改模型。其他改动保存后对新请求生效。换端口会自动切换监听，旧请求超过 3 秒可能中断。</small>
         <div class="check-group">
           <label class="check-line">
             <input type="checkbox" v-model="proxy.auto" /><span>随 Cover 启动</span>

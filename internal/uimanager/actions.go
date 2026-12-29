@@ -299,6 +299,9 @@ func (m *Manager) changeProxy(q request) error {
 	}
 	old, exists := m.cfg.proxy(p.ID)
 	if exists && !remove {
+		if active != nil && !active.down.Load() && old.Model != p.Model {
+			return errors.New("请先停止代理再修改模型")
+		}
 		before, _, _ := m.cfg.proxyEndpoint(old)
 		after, _, _ := m.cfg.proxyEndpoint(p)
 		if old.Port != p.Port || old.Provider != p.Provider || before.Protocol != after.Protocol {
