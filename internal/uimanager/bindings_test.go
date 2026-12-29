@@ -75,8 +75,21 @@ func TestClientBindingsSharedAndSingleSlot(t *testing.T) {
 	if err != nil || !strings.Contains(string(copilotData), bindingURL(p1)) || !strings.Contains(string(copilotData), bindingURL(p2)) {
 		t.Fatalf("copilot config = %s, %v", copilotData, err)
 	}
-	if _, err = m.execute(context.Background(), request{Action: "proxy", Proxy: p1}); err == nil {
-		t.Fatal("edited a proxy with active client bindings")
+	original := m.running[p1.ID]
+	token := m.cfg.Tokens[p1.ID]
+	prev := original.handler.Load()
+	p1.RedactImages = true
+	p1.Strict = false
+	p1.Model = "updated"
+	p1.Rules = []proxy.Rule{{Value: "private-demo"}}
+	do(request{Action: "proxy", Proxy: p1})
+	if m.running[p1.ID] != original || prev == original.handler.Load() || m.cfg.Tokens[p1.ID] != token {
+		t.Fatal("incorrect handler switch")
+	}
+	locked := p1
+	locked.Port = free()
+	if _, err = m.execute(context.Background(), request{Action: "proxy", Proxy: locked}); err == nil {
+		t.Fatal("changed bound port")
 	}
 	do(request{Action: "unbind", ID: "p1", Agent: "copilot"})
 	if got := agent.ActiveBindings(m.dir)["copilot"]; !slices.Equal(got, []string{"p2"}) {
@@ -94,6 +107,30 @@ func TestClientBindingsSharedAndSingleSlot(t *testing.T) {
 	if len(agent.ActiveBindings(m.dir)["dsh"]) != 0 {
 		t.Fatal("dsh binding remained after restore")
 	}
+	blocked, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocked.Close()
+	moved := p1
+	moved.Port = blocked.Addr().(*net.TCPAddr).Port
+	last := original.handler.Load()
+	if err = m.changeProxy(request{Action: "proxy", Proxy: moved}); err == nil {
+		t.Fatal("occupied port accepted")
+	}
+	if saved, _ := m.cfg.proxy(p1.ID); saved.Port != p1.Port || m.running[p1.ID] != original || original.handler.Load() != last {
+		t.Fatal("failed edit changed proxy")
+	}
+	moved.Port = free()
+	do(request{Action: "proxy", Proxy: moved})
+	if m.running[p1.ID] == original {
+		t.Fatal("listener not switched")
+	}
+	conn, err := net.Dial("tcp4", m.running[p1.ID].server.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
 }
 
 func bindingURL(p Proxy) string {

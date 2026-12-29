@@ -293,13 +293,19 @@ func (m *Manager) changeProxy(q request) error {
 	if remove {
 		p.ID = q.ID
 	}
-	if m.running[p.ID] != nil {
+	active := m.running[p.ID]
+	if remove && active != nil && !active.down.Load() {
 		return errors.New("请先停止代理")
 	}
-	if !remove {
-		for _, ids := range agent.ActiveBindings(m.dir) {
-			if slices.Contains(ids, p.ID) {
-				return errors.New("请先移除该代理的客户端接入")
+	old, exists := m.cfg.proxy(p.ID)
+	if exists && !remove {
+		before, _, _ := m.cfg.proxyEndpoint(old)
+		after, _, _ := m.cfg.proxyEndpoint(p)
+		if old.Port != p.Port || old.Provider != p.Provider || before.Protocol != after.Protocol {
+			for _, ids := range agent.ActiveBindings(m.dir) {
+				if slices.Contains(ids, p.ID) {
+					return errors.New("修改端口、供应商或协议前，请先解除该代理的所有客户端接入")
+				}
 			}
 		}
 	}
@@ -331,8 +337,14 @@ func (m *Manager) changeProxy(q request) error {
 		}
 		c.Proxies[idx] = p
 	}
+	if exists && !remove && active != nil && !active.down.Load() {
+		return m.replaceRunning(c, old, p, active)
+	}
 	if err := m.save(c); err != nil {
 		return err
+	}
+	if active != nil {
+		m.stop(p.ID)
 	}
 	delete(m.failures, p.ID)
 	return nil

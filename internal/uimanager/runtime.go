@@ -60,7 +60,11 @@ func (i *instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) build(p Proxy, rules []proxy.Rule, i *instance) (http.Handler, error) {
-	ep, v, ok := m.cfg.proxyEndpoint(p)
+	return m.buildFor(m.cfg, p, rules, i)
+}
+
+func (m *Manager) buildFor(c config, p Proxy, rules []proxy.Rule, i *instance) (http.Handler, error) {
+	ep, v, ok := c.proxyEndpoint(p)
 	if !ok {
 		return nil, errors.New("代理协议未在供应商中配置")
 	}
@@ -68,8 +72,43 @@ func (m *Manager) build(p Proxy, rules []proxy.Rule, i *instance) (http.Handler,
 	if err != nil {
 		return nil, err
 	}
-	effective := m.cfg.effectiveRulesWith(rules)
-	return proxy.New(proxy.Options{URL: ep.URL, Protocol: ep.Protocol, Model: p.Model, Key: key, Token: m.cfg.Tokens[p.ID], Native: ep.Native, Strict: p.Strict, RedactImages: p.RedactImages, DropVerbosity: p.DropVerbosity, Rules: slices.Concat(effective, p.Rules), Hit: func() { i.hits.Add(1) }})
+	effective := c.effectiveRulesWith(rules)
+	return proxy.New(proxy.Options{URL: ep.URL, Protocol: ep.Protocol, Model: p.Model, Key: key, Token: c.Tokens[p.ID], Native: ep.Native, Strict: p.Strict, RedactImages: p.RedactImages, DropVerbosity: p.DropVerbosity, Rules: slices.Concat(effective, p.Rules), Hit: func() { i.hits.Add(1) }})
+}
+
+// Reserve the replacement port before saving; never stop the old proxy on a failed edit.
+func (m *Manager) replaceRunning(c config, old, p Proxy, active *instance) error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	next := active
+	if old.Port != p.Port {
+		next = new(instance)
+	}
+	h, err := m.buildFor(c, p, c.Rules, next)
+	if err != nil {
+		return err
+	}
+	var ln net.Listener
+	if next != active {
+		ln, err = listenProxy(p.Port)
+		if err != nil {
+			return err
+		}
+	}
+	if err = m.save(c); err != nil {
+		if ln != nil {
+			ln.Close()
+		}
+		return err
+	}
+	next.handler.Store(&h)
+	if ln != nil {
+		m.serve(p.ID, next, ln)
+		m.stopInstance(active)
+	}
+	delete(m.failures, p.ID)
+	return nil
 }
 
 func (m *Manager) start(p Proxy) error {
@@ -82,29 +121,43 @@ func (m *Manager) start(p Proxy) error {
 		return err
 	}
 	i.handler.Store(&h)
-	addr := fmt.Sprintf("127.0.0.1:%d", p.Port)
+	ln, err := listenProxy(p.Port)
+	if err != nil {
+		return err
+	}
+	m.serve(p.ID, i, ln)
+	return nil
+}
+func listenProxy(port int) (net.Listener, error) {
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	ln, err := net.Listen("tcp4", addr)
 	if err != nil {
-		return fmt.Errorf("无法监听 %s: %w", addr, err)
+		return nil, fmt.Errorf("无法监听 %s: %w", addr, err)
 	}
+	return ln, nil
+}
+func (m *Manager) serve(id string, i *instance, ln net.Listener) {
+	addr := ln.Addr().String()
 	i.server = &http.Server{Addr: addr, Handler: i, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
-	m.running[p.ID] = i
-	delete(m.failures, p.ID)
+	m.running[id] = i
+	delete(m.failures, id)
 	go func() {
 		if e := i.server.Serve(ln); e != nil && !errors.Is(e, http.ErrServerClosed) {
 			i.down.Store(true)
 		}
 	}()
-	return nil
 }
 
+func (m *Manager) stopInstance(i *instance) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if i.server.Shutdown(ctx) != nil {
+		_ = i.server.Close()
+	}
+}
 func (m *Manager) stop(id string) {
 	if i := m.running[id]; i != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if i.server.Shutdown(ctx) != nil {
-			_ = i.server.Close()
-		}
+		m.stopInstance(i)
 		delete(m.running, id)
 	}
 	delete(m.failures, id)

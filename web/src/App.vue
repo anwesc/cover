@@ -144,6 +144,8 @@ const status = (p: ProxyConfig) => state.value.status[p.id];
 const active = (id: string) =>
   state.value.proxies.some((p) => p.provider === id && status(p)?.running);
 const endpoint = (p: ProxyConfig) => address(p.port, proxyEndpoint(p)?.protocol);
+const originalProxy = computed(() => state.value.proxies.find(p => p.id === proxy.value?.id));
+const routeLocked = computed(() => !!originalProxy.value && boundAgents(originalProxy.value).length > 0);
 const linked = computed(() => proxy.value && source(proxy.value));
 const linkedEndpoint = computed(() => proxy.value && proxyEndpoint(proxy.value));
 const singleSlot = (agent: string) => agent === 'codex' || agent === 'claude';
@@ -1099,8 +1101,7 @@ watch(page, () => window.scrollTo(0, 0));
                     </button>
                     <button
                       class="icon"
-                      :disabled="status(p)?.running || boundAgents(p).length > 0"
-                      :title="boundAgents(p).length ? '请先解除客户端接入' : '停止后编辑'"
+                      title="编辑代理"
                       aria-label="编辑代理"
                       @click="editProxy(p)"
                     >
@@ -1554,7 +1555,7 @@ watch(page, () => window.scrollTo(0, 0));
           <label class="field port-field">
             <span class="field-label">本地端口</span>
             <input
-              v-model.number="proxy.port"
+              v-model.number="proxy.port" :disabled="routeLocked"
               type="number"
               min="1024"
               max="65535"
@@ -1565,7 +1566,7 @@ watch(page, () => window.scrollTo(0, 0));
         <div class="form-row">
           <label class="field grow">
             <span class="field-label">供应商</span>
-            <select v-model="proxy.provider" @change="proxyProviderChanged">
+            <select v-model="proxy.provider" :disabled="routeLocked" @change="proxyProviderChanged">
               <option v-for="s in state.providers" :key="s.id" :value="s.id">
                 {{ s.name }} · {{ providerEndpoints(s).map((ep) => protocolLabels[ep.protocol]).join(' / ') }}
               </option>
@@ -1573,7 +1574,7 @@ watch(page, () => window.scrollTo(0, 0));
           </label>
           <label class="field grow">
             <span class="field-label">协议</span>
-            <select v-model="proxy.protocol" @change="proxyProtocolChanged">
+            <select v-model="proxy.protocol" :disabled="routeLocked" @change="proxyProtocolChanged">
               <option v-for="ep in providerEndpoints(linked)" :key="ep.protocol" :value="ep.protocol">
                 {{ protocolLabels[ep.protocol] }}
               </option>
@@ -1592,6 +1593,9 @@ watch(page, () => window.scrollTo(0, 0));
             </datalist>
           </label>
         </div>
+        <small v-if="routeLocked" class="field-hint">已接入客户端。改端口、协议或供应商前请先解除全部接入，保存后重新接入兼容的客户端。修改名称、模型或图片能力后，客户端可能需要重新接入以同步。</small>
+        <small v-else-if="originalProxy" class="field-hint">保存后请同步手动配置的客户端。更换供应商会刷新本地令牌，切换协议需检查客户端兼容性。</small>
+        <small v-if="originalProxy && status(originalProxy)?.running" class="field-hint">保存后新请求立即生效。换端口会自动切换监听，旧请求超过 3 秒可能中断。</small>
         <div class="check-group">
           <label class="check-line">
             <input type="checkbox" v-model="proxy.auto" /><span>随 Cover 启动</span>
