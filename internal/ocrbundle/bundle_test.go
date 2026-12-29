@@ -28,8 +28,11 @@ func TestUpgrade(t *testing.T) {
 		hashes = append(hashes, digest(strings.NewReader("/"+Asset(i))))
 	}
 	run := func() error { return syncFiles(context.Background(), root, s.URL+"/", hashes) }
-	if run() != nil || run() != nil || calls.Load() != 5 {
-		t.Fatal("first install or unchanged")
+	if run() != nil || calls.Load() != 5 {
+		t.Fatal("first install")
+	}
+	if run() != nil || calls.Load() != 5 {
+		t.Fatal("unchanged assets downloaded again")
 	}
 	old := current(root)
 	hashes[4] = digest(strings.NewReader("/" + Asset(4) + "new"))
