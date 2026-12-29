@@ -1,0 +1,4 @@
+github.com/DavidCarliez/cover v0.3.0 h1:4EdR1AzMekwZbUIMvKh6tTN3vBVvmXWnaaJHfBvR+XA=
+github.com/DavidCarliez/cover v0.3.0/go.mod h1:LPEoYe1GbPc1DAIZx/NUX5HTvIavQSXUlMBoixev4uU=
+github.com/yalue/onnxruntime_go v1.23.0 h1:Hin0mFphwGOeT7xEQrAIi/p2O6ngmSy4uz0yXkC9yCw=
+github.com/yalue/onnxruntime_go v1.23.0/go.mod h1:b4X26A8pekNb1ACJ58wAXgNKeUCGEAQ9dmACut9Sm/4=

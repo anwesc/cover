@@ -96,6 +96,14 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
 
+      - name: Prepare native OCR assets and desktop pins
+        env:
+          OCR_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          bash tools/ocr_native/assets.sh
+
       - name: Release binaries and checksums
         uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:

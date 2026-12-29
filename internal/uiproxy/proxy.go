@@ -22,6 +22,7 @@ import (
 type Options struct {
 	URL, Protocol, Model, Key, Token string
 	Native, Strict                   bool
+	RedactImages                     bool
 	DropVerbosity                    bool
 	Rules                            []Rule
 	Hit                              func()
@@ -276,6 +277,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if result.Blocked {
 		http.Error(w, "request blocked", http.StatusForbidden)
 		return
+	}
+	if h.o.RedactImages && !h.o.Strict {
+		result.Body, err = h.protectImages(r.Context(), result.Body)
+		if err != nil {
+			http.Error(w, "image inspection failed or unsupported media", http.StatusForbidden)
+			return
+		}
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(result.Body, &fields) != nil || fields == nil {

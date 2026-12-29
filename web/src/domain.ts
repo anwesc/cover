@@ -54,6 +54,7 @@ export type ProxyConfig = {
   rules: Rule[]
   auto: boolean
   strict: boolean
+  redactImages?: boolean
 }
 export type RuleSubscription = {
   id: string

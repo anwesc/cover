@@ -69,7 +69,7 @@ func (m *Manager) build(p Proxy, rules []proxy.Rule, i *instance) (http.Handler,
 		return nil, err
 	}
 	effective := m.cfg.effectiveRulesWith(rules)
-	return proxy.New(proxy.Options{URL: ep.URL, Protocol: ep.Protocol, Model: p.Model, Key: key, Token: m.cfg.Tokens[p.ID], Native: ep.Native, Strict: p.Strict, DropVerbosity: p.DropVerbosity, Rules: slices.Concat(effective, p.Rules), Hit: func() { i.hits.Add(1) }})
+	return proxy.New(proxy.Options{URL: ep.URL, Protocol: ep.Protocol, Model: p.Model, Key: key, Token: m.cfg.Tokens[p.ID], Native: ep.Native, Strict: p.Strict, RedactImages: p.RedactImages, DropVerbosity: p.DropVerbosity, Rules: slices.Concat(effective, p.Rules), Hit: func() { i.hits.Add(1) }})
 }
 
 func (m *Manager) start(p Proxy) error {

@@ -30,6 +30,10 @@ type Proxy struct {
 	Rules         []proxy.Rule `json:"rules"`
 	Auto          bool         `json:"auto"`
 	Strict        bool         `json:"strict"`
+	RedactImages  bool         `json:"redactImages,omitempty"`
+
+	// Legacy setting accepted for old configurations only; never selects an engine.
+	OCRBackend string `json:"ocrBackend,omitempty"`
 }
 
 type config struct {

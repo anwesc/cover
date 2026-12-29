@@ -64,6 +64,7 @@ builds:
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
       - -X main.updateRepository={{ .Env.GITHUB_REPOSITORY }}
+      - '{{ .Env.OCR_LINUX }}'
   - id: cover-desktop-windows
     dir: ./cmd/cover-desktop
     main: .
@@ -86,6 +87,7 @@ builds:
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
       - -X main.updateRepository={{ .Env.GITHUB_REPOSITORY }}
+      - '{{ .Env.OCR_WINDOWS }}'
 
 archives:
   - id: cover
@@ -127,6 +129,8 @@ changelog:
   disable: true
 
 release:
+  extra_files:
+    - glob: ./ocr-assets/*
   prerelease: auto
   header: |
     Cover {{ .Tag }}

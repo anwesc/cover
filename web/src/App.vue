@@ -1062,7 +1062,7 @@ watch(page, () => window.scrollTo(0, 0));
                     </div>
                     <div class="chip-line">
                       <span class="tag">{{
-                        p.strict ? '阻断媒体' : '允许媒体'
+                        p.strict ? '阻断媒体' : p.redactImages ? '本地图片脱敏' : '允许媒体'
                       }}</span>
                       <span v-if="p.auto" class="tag">自动启动</span>
                       <span v-if="p.dropVerbosity" class="tag">移除 verbosity</span>
@@ -1596,12 +1596,16 @@ watch(page, () => window.scrollTo(0, 0));
           <label class="check-line">
             <input type="checkbox" v-model="proxy.auto" /><span>随 Cover 启动</span>
           </label>
-          <label class="check-line">
-            <input type="checkbox" v-model="proxy.strict" /><span>
-              严格模式 · 阻断可识别的内联图片等媒体
-            </span>
+          <label>图片与媒体策略
+            <select :value="proxy.strict ? 'block' : proxy.redactImages ? 'redact' : 'allow'"
+              @change="proxy.strict = ($event.target as HTMLSelectElement).value === 'block'; proxy.redactImages = ($event.target as HTMLSelectElement).value === 'redact'">
+              <option value="block">阻断图片及其他可识别媒体</option>
+              <option value="redact">本地图片脱敏（实验性）</option>
+              <option value="allow">原图发送（不检查媒体）</option>
+            </select>
           </label>
-          <small class="field-hint">关闭严格模式（允许媒体）后，DSH 接入会声明模型支持图片输入。</small>
+          <small v-if="!proxy.strict && proxy.redactImages" class="field-hint">Go 原生 OCR · 仅支持内联正向静态 PNG、无 EXIF 的 JPEG，最多 420 万像素，单边不超过 4096。识别失败、无文字或组件缺失时阻断。可能漏检，不保护人脸、二维码；未命中仍发送重编码图片。</small>
+          <small v-if="!proxy.strict" class="field-hint">DSH 重新接入后会声明支持图片输入。</small>
         </div>
         <details class="rules-details">
           <summary>专属词库 · {{ proxy.rules.length }} 条</summary>
