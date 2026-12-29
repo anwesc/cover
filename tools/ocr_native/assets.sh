@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Linux amd64 release host. Python is used only to extract build inputs.
 set -euo pipefail
-[[ ${OCR_TAG:?} =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
+[[ ${GITHUB_REF_NAME:?} =~ ^ocr-[0-9]+\.[0-9]+\.[0-9]+$ ]]
 tmp=$(mktemp -d)
-mkdir ocr-assets
-python3 -m pip install --target "$tmp/deps" --only-binary=:all: rapidocr==3.10.1 onnxruntime==1.32.0 onnx
+out="$RUNNER_TEMP/ocr-assets"
+mkdir "$out"
+echo 'Extract shared models and dictionary'
+export PIP_TIMEOUT=30 PIP_RETRIES=2
+timeout 120 python3 -m pip install --target "$tmp/deps" --only-binary=:all: rapidocr==3.10.1 onnx
 PYTHONPATH="$tmp/deps" python3 - "$tmp" <<'PY'
 import json, pathlib, shutil, sys, onnx
 p = pathlib.Path(sys.argv[1])
@@ -21,10 +24,11 @@ for platform in linux windows; do
   else
     cc=x86_64-w64-mingw32-gcc; suffix=.exe; lib=onnxruntime.dll; platform_id=win_amd64
   fi
-  python3 -m pip download --no-deps --only-binary=:all: --python-version 313 --platform "$platform_id" --dest "$tmp/$platform" onnxruntime==1.32.0
+  echo "Download $platform runtime"
+  timeout 60 python3 -m pip download --no-deps --only-binary=:all: --python-version 313 --platform "$platform_id" --dest "$tmp/$platform" onnxruntime==1.32.0
   unzip -p "$tmp/$platform/"*.whl "onnxruntime/capi/$lib*" > "$tmp/$lib"
-  GOOS=$platform GOARCH=amd64 CGO_ENABLED=1 CC=$cc go build -C tools/ocr_native -trimpath -ldflags='-s -w' -o "$tmp/cover-ocr$suffix" .
-  pins=$("$tmp/pack" "$tmp" ocr-assets "$OCR_TAG" "$platform" 2>"ocr-assets/ocr-$platform-amd64.sha256")
-  (cd ocr-assets && sha256sum -c "ocr-$platform-amd64.sha256")
-  echo "OCR_${platform^^}=$pins -X github.com/DavidCarliez/cover/internal/ocrbundle.Repository=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+  echo "Compile $platform worker"
+  GOOS=$platform GOARCH=amd64 CGO_ENABLED=1 CC=$cc timeout 120 go build -C tools/ocr_native -trimpath -ldflags='-s -w' -o "$tmp/cover-ocr$suffix" .
+  "$tmp/pack" "$tmp" "$out" "$GITHUB_REF_NAME" "$platform" 2>"$out/ocr-$platform-amd64.sha256"
+  (cd "$out" && sha256sum -c "ocr-$platform-amd64.sha256")
 done

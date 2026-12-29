@@ -1,0 +1,30 @@
+name: Native OCR components
+on:
+  push:
+    tags: ['ocr-*']
+permissions:
+  contents: write
+jobs:
+  components:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: tools/ocr_native/go.mod
+      - name: Prepare cross compiler
+        timeout-minutes: 7
+        run: |
+          if ! command -v x86_64-w64-mingw32-gcc; then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=25 update
+            sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+          fi
+      - name: Build and verify both platforms
+        timeout-minutes: 8
+        run: bash tools/ocr_native/assets.sh
+      - name: Publish immutable component prerelease
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "Cover OCR $GITHUB_REF_NAME" --notes 'Native OCR components only. Not a desktop installer.' "$RUNNER_TEMP"/ocr-assets/*
