@@ -8,29 +8,23 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 // githubReleaseAPI is a variable so tests can point it at a local server.
 var githubReleaseAPI = "https://api.github.com"
 
-var releaseVersion = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$`)
+var releaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+`)
 
-func parseReleaseVersion(value string) ([3]int, error) {
-	var out [3]int
-	m := releaseVersion.FindStringSubmatch(value)
-	if m == nil {
-		return out, fmt.Errorf("invalid release version %q", value)
+func parseReleaseVersion(value string) (string, error) {
+	v := "v" + strings.TrimPrefix(value, "v")
+	// semver accepts shorthand versions, but archive names require all three fields.
+	if !releaseVersion.MatchString(v) || !semver.IsValid(v) {
+		return "", fmt.Errorf("invalid release version %q", value)
 	}
-	for i := range out {
-		n, err := strconv.Atoi(m[i+1])
-		if err != nil {
-			return out, fmt.Errorf("invalid release version %q", value)
-		}
-		out[i] = n
-	}
-	return out, nil
+	return v, nil
 }
 
 // Newer reports whether latest is a newer release than current. Development
@@ -47,12 +41,7 @@ func Newer(latest, current string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] > b[i], nil
-		}
-	}
-	return false, nil
+	return semver.Compare(a, b) > 0, nil
 }
 
 // LatestPrerelease asks GitHub for the newest non-draft release, including a
